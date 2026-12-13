@@ -1,0 +1,71 @@
+name: Reusable Sibling Backport Sync
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: 'Inspect candidate sibling commits without invoking AI or opening PRs'
+        required: false
+        type: boolean
+        default: false
+      peer_repo:
+        description: 'Optional Cap-go/<repo> filter to sync only one configured peer'
+        required: false
+        type: string
+        default: ''
+      model:
+        description: 'OpenAI model for Codex backport review'
+        required: false
+        type: string
+        default: 'gpt-5.4'
+    secrets:
+      OPENAI_API_TOKEN:
+        required: false
+      PERSONAL_ACCESS_TOKEN:
+        required: true
+
+concurrency:
+  group: sibling-backport-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    # Keep this job capped at 10 minutes; never raise it unless explicitly asked.
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch shared sibling backport script
+        run: |
+          git clone --depth=1 --filter=blob:none --sparse https://github.com/Cap-go/.github.git "$RUNNER_TEMP/capgo-org-github"
+          git -C "$RUNNER_TEMP/capgo-org-github" sparse-checkout set .github/scripts
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Run sibling backport sync
+        env:
+          GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PEER_FILTER: ${{ inputs.peer_repo }}
+          BACKPORT_MODEL: ${{ inputs.model || 'gpt-5.4' }}
+        run: node "$RUNNER_TEMP/capgo-org-github/.github/scripts/sibling-backport.mjs"
