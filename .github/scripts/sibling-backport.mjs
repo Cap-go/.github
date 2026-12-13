@@ -5,12 +5,12 @@ import fs from 'node:fs';
 const CONFIG_PATH = '.github/sibling-sync.json';
 const MAX_DIFF_CHARS = 45_000;
 const CODEX_TIMEOUT_MS = 300_000;
-const IGNORED_SUBJECT_RE = /^(chore\(release\)|chore:\s*(sibling backport|backport updates|sync from upstream)|docs:\s*cross-link)/i;
+const IGNORED_SUBJECT_RE = /^(chore\(release\)|(?:chore|fix|docs)\(sync\):|chore:\s*(sibling backport|backport updates|sync from upstream)|docs:\s*cross-link)/i;
 const VALID_REPO_RE = /^Cap-go\/[A-Za-z0-9._-]+$/;
 const VALID_REF_RE = /^[A-Za-z0-9._/-]+$/;
 
 function run(cmd, args, opts = {}) {
-  return execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, ...opts });
+  return execFileSync(cmd, args, { encoding: 'utf8', stdio: 'pipe', maxBuffer: 20 * 1024 * 1024, ...opts });
 }
 
 function tryRun(cmd, args, opts = {}) {
