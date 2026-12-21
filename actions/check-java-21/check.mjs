@@ -1613,7 +1613,7 @@ function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex) {
     return pos;
   }
   if (stripped[pos] === '.') {
-    const methodMatch = stripped.slice(pos).match(/^\.(?:configureEach|configure)\s*\{/);
+    const methodMatch = stripped.slice(pos).match(/^\.(?:configureEach|configure|all)\s*\{/);
     if (methodMatch) {
       return pos + methodMatch[0].length - 1;
     }

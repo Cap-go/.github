@@ -2312,6 +2312,27 @@ android {
     assert.equal(validateGradleContent(content).ok, false);
   });
 
+  it('fails KotlinCompile tasks.withType(...).all closure with jvmTarget 17', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).all { task ->
+  task.kotlinOptions.jvmTarget = '17'
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
   it('fails shadowed kotlinOptions local inside KotlinCompile configureEach', () => {
     const content = `
 plugins { id 'kotlin-android' }
