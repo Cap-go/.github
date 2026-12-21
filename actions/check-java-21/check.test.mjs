@@ -148,6 +148,104 @@ ext {
   });
 });
 
+describe('CodeRabbit lexical and scope regressions', () => {
+  it('ignores compileOptions text inside Groovy slashy and dollar-slashy strings', () => {
+    const content = `
+android {
+  compileOptions {
+  }
+}
+def doc = /compileOptions {
+  sourceCompatibility JavaVersion.VERSION_21
+  targetCompatibility JavaVersion.VERSION_21
+}/
+def other = $/
+jvmTarget = '21'
+/$
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('detects id with multiline parenthesized kotlin-android plugin string', () => {
+    const content = `
+plugins {
+  id(
+    "org.jetbrains.kotlin.android"
+  )
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
+  it('ignores def local shadowing sourceCompatibility inside compileOptions', () => {
+    const content = `
+android {
+  compileOptions {
+    def sourceCompatibility = JavaVersion.VERSION_21
+    def targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('preserves triple-quoted strings containing quotes and line comments', () => {
+    const content = `
+"""
+Use " here and // not a comment
+sourceCompatibility JavaVersion.VERSION_17
+"""
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('preserves block comment boundaries for VERSION token and splits embedded word digits', () => {
+    const passContent = `
+android {
+  compileOptions {
+    sourceCompatibility/*x*/JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(passContent).ok, true);
+
+    const dottedPass = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion./*x*/VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(dottedPass).ok, true);
+
+    const failContent = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_/*x*/21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(failContent).ok, false);
+  });
+});
+
 describe('multiline dotted qualified receivers', () => {
   const java21CompileBlock = `
 android {

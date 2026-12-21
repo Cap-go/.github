@@ -331,6 +331,31 @@ export function maskStringLiterals(stripped) {
       continue;
     }
 
+    if (stripped[i] === '$' && stripped[i + 1] === '/') {
+      const contentStart = i + 2;
+      const end = endOfDollarSlashyString(stripped, i) ?? len;
+      const closeStart = end - 2;
+      for (let k = contentStart; k < closeStart; k += 1) {
+        if (out[k] !== '\n' && out[k] !== '\r') {
+          out[k] = ' ';
+        }
+      }
+      i = end;
+      continue;
+    }
+
+    if (isLikelySlashyStringStart(stripped, i)) {
+      const contentStart = i + 1;
+      const end = endOfSlashyString(stripped, i);
+      for (let k = contentStart; k < end - 1; k += 1) {
+        if (out[k] !== '\n' && out[k] !== '\r') {
+          out[k] = ' ';
+        }
+      }
+      i = end;
+      continue;
+    }
+
     const quote = stripped[i];
     if (quote === '"' || quote === "'") {
       const contentStart = i + 1;
@@ -379,10 +404,119 @@ function skipHorizontalWhitespace(stripped, index) {
 /**
  * @param {string} stripped
  * @param {number} index
+ * @returns {number}
+ */
+function skipPluginArgumentWhitespace(stripped, index) {
+  let i = index;
+  while (i < stripped.length && /[ \t\r\n]/.test(stripped[i])) {
+    i += 1;
+  }
+  return i;
+}
+
+/**
+ * @param {string} code
+ * @param {number} index
+ * @returns {boolean}
+ */
+export function isLikelySlashyStringStart(code, index) {
+  if (code[index] !== '/') {
+    return false;
+  }
+  if (code[index + 1] === '/' || code[index + 1] === '*') {
+    return false;
+  }
+  const prev = index > 0 ? code[index - 1] : '';
+  if (/[\w)\]'"$]/.test(prev)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * @param {string} code
+ * @param {number} slashIndex index of opening /
+ * @returns {number} index after closing /
+ */
+function endOfSlashyString(code, slashIndex) {
+  let j = slashIndex + 1;
+  while (j < code.length) {
+    if (code[j] === '\\' && j + 1 < code.length) {
+      j += 2;
+      continue;
+    }
+    if (code[j] === '/') {
+      return j + 1;
+    }
+    j += 1;
+  }
+  return code.length;
+}
+
+/**
+ * @param {string} code
+ * @param {number} dollarIndex index of $
+ * @returns {number | null}
+ */
+function endOfDollarSlashyString(code, dollarIndex) {
+  if (code.slice(dollarIndex, dollarIndex + 2) !== '$/') {
+    return null;
+  }
+  let j = dollarIndex + 2;
+  while (j < code.length) {
+    if (code[j] === '/' && code[j + 1] === '$') {
+      return j + 2;
+    }
+    j += 1;
+  }
+  return code.length;
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index start of identifier
+ * @returns {boolean}
+ */
+export function isShadowedLocalPropertyIdentifier(stripped, index) {
+  const before = stripped.slice(0, index);
+  if (/\b(?:def|val|var)\s+$/i.test(before)) {
+    return true;
+  }
+  if (/\bfinal\s+$/i.test(before)) {
+    return true;
+  }
+
+  const lineStart = before.lastIndexOf('\n') + 1;
+  const sameLineBefore = before.slice(lineStart);
+  const typeTail = sameLineBefore.match(/^([\w.]+)\s+$/);
+  if (!typeTail) {
+    return false;
+  }
+
+  const gradleReceivers = new Set([
+    'compileOptions',
+    'android',
+    'kotlin',
+    'java',
+    'kotlinOptions',
+    'compilerOptions',
+    'tasks',
+    'plugins',
+  ]);
+
+  return !gradleReceivers.has(typeTail[1]);
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @param {boolean} allowVerticalLeadingWhitespace
  * @returns {{ value: string, end: number } | null}
  */
-export function parseQuotedStringLiteral(stripped, index) {
-  let i = skipHorizontalWhitespace(stripped, index);
+function parseQuotedStringLiteralAt(stripped, index, allowVerticalLeadingWhitespace) {
+  let i = allowVerticalLeadingWhitespace
+    ? skipPluginArgumentWhitespace(stripped, index)
+    : skipHorizontalWhitespace(stripped, index);
   const triple = stripped.slice(i, i + 3);
   if (triple === '"""' || triple === "'''") {
     const close = triple;
@@ -415,6 +549,24 @@ export function parseQuotedStringLiteral(stripped, index) {
   }
 
   return null;
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @returns {{ value: string, end: number } | null}
+ */
+export function parseQuotedStringLiteral(stripped, index) {
+  return parseQuotedStringLiteralAt(stripped, index, false);
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @returns {{ value: string, end: number } | null}
+ */
+function parsePluginQuotedStringLiteral(stripped, index) {
+  return parseQuotedStringLiteralAt(stripped, index, true);
 }
 
 /**
@@ -461,7 +613,12 @@ function detectKotlinPluginDeclarations(stripped, masked) {
     let pos = match.index + match[0].length;
     pos = skipHorizontalWhitespace(stripped, pos);
     if (stripped[pos] === '(') {
-      pos = skipHorizontalWhitespace(stripped, pos + 1);
+      pos = skipPluginArgumentWhitespace(stripped, pos + 1);
+      const literal = parsePluginQuotedStringLiteral(stripped, pos);
+      if (literal && KOTLIN_PLUGIN_ID_RE.test(literal.value)) {
+        return true;
+      }
+      continue;
     }
     const literal = parseQuotedStringLiteral(stripped, pos);
     if (literal && KOTLIN_PLUGIN_ID_RE.test(literal.value)) {
@@ -475,7 +632,7 @@ function detectKotlinPluginDeclarations(stripped, masked) {
     if (inner === null) {
       continue;
     }
-    const literal = parseQuotedStringLiteral(inner, 0);
+    const literal = parsePluginQuotedStringLiteral(inner, 0);
     if (literal && /^android$/i.test(literal.value.trim())) {
       return true;
     }
@@ -496,6 +653,10 @@ export function collectIdentifierAssignmentWrites(stripped, identifier, masked) 
   const writes = [];
 
   for (const match of scan.matchAll(header)) {
+    if (isShadowedLocalPropertyIdentifier(stripped, match.index)) {
+      continue;
+    }
+
     const after = stripped.slice(match.index + match[0].length);
     const separator = matchAssignmentSeparator(after);
     if (!separator) {
@@ -676,6 +837,37 @@ export function stripComments(code) {
     const ch = code[i];
     const next = code[i + 1];
 
+    const triple = code.slice(i, i + 3);
+    if (triple === '"""' || triple === "'''") {
+      const close = triple;
+      result += triple;
+      i += 3;
+      while (i < len) {
+        if (code.slice(i, i + 3) === close) {
+          result += close;
+          i += 3;
+          break;
+        }
+        result += code[i];
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '$' && next === '/') {
+      const end = endOfDollarSlashyString(code, i) ?? len;
+      result += code.slice(i, end);
+      i = end;
+      continue;
+    }
+
+    if (isLikelySlashyStringStart(code, i)) {
+      const end = endOfSlashyString(code, i);
+      result += code.slice(i, end);
+      i = end;
+      continue;
+    }
+
     if (ch === '"' || ch === "'") {
       const quote = ch;
       result += quote;
@@ -705,11 +897,19 @@ export function stripComments(code) {
     }
 
     if (ch === '/' && next === '*') {
+      const before = result.length > 0 ? result[result.length - 1] : '';
       i += 2;
       while (i < len && !(code[i] === '*' && code[i + 1] === '/')) {
+        if (code[i] === '\n' || code[i] === '\r') {
+          result += code[i];
+        }
         i += 1;
       }
       i += 2;
+      const after = i < len ? code[i] : '';
+      if (/\w/.test(before) && /\w/.test(after)) {
+        result += ' ';
+      }
       continue;
     }
 
