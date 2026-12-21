@@ -1235,13 +1235,18 @@ export function validateExactJvmTargetExpression(raw) {
 
 /**
  * @param {string} stripped
- * @param {string} masked
- * @returns {{ start: number, end: number }[]}
+ * @param {number} androidKeywordIndex
+ * @returns {boolean}
  */
 export function isAllowedAndroidConfigurationBlockStart(stripped, androidKeywordIndex) {
   return isAllowedJavaExtensionBlockStart(stripped, androidKeywordIndex);
 }
 
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {{ start: number, end: number }[]}
+ */
 export function collectAndroidBlockRanges(stripped, masked) {
   return collectFilteredBlockBodyRanges(
     stripped,
@@ -1976,7 +1981,10 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
     }
     const param = insideConfigure.closureParam;
     return (
-      receiver === `${param}.kotlinOptions` || receiver === `${param}.compilerOptions`
+      receiver === `${param}.kotlinOptions` ||
+      receiver === `${param}.compilerOptions` ||
+      receiver === 'kotlinOptions' ||
+      receiver === 'compilerOptions'
     );
   }
   if (receiver === null) {

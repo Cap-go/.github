@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
 import {
@@ -2165,6 +2166,65 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
     assert.equal(validateGradleContent(content, { kotlinDsl: true }).ok, true);
   });
 
+  it('passes implicit kotlinOptions.jvmTarget 21 inside KotlinCompile configureEach', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions.jvmTarget = '21'
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes implicit compilerOptions jvmTarget 21 inside KotlinCompile configureEach', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails implicit kotlinOptions.jvmTarget 17 inside KotlinCompile configureEach', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions.jvmTarget = '17'
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
   it('fails compileTask kotlinOptions jvmTarget 17 and rejects unrelated closure receiver', () => {
     const content = `
 plugins { id 'kotlin-android' }
@@ -2205,7 +2265,7 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach { 
 
   it('exposes ACTION_PATH in action.yml run step', () => {
     const actionYaml = fs.readFileSync(
-      path.join(path.dirname(new URL(import.meta.url).pathname), 'action.yml'),
+      path.join(path.dirname(fileURLToPath(import.meta.url)), 'action.yml'),
       'utf8',
     );
     assert.match(actionYaml, /ACTION_PATH:\s*\$\{\{\s*github\.action_path\s*\}\}/);
