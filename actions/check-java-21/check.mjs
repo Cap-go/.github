@@ -1314,6 +1314,10 @@ const JVM_TOOLCHAIN_DECLARATION_ALLOWED_RECEIVERS = new Set([
   'project.java',
 ]);
 
+const JAVA_TOOLCHAIN_PROPERTY_CHAIN_RECEIVERS = new Set(['java.toolchain', 'project.java.toolchain']);
+
+const JAVA_EXTENSION_BLOCK_ALLOWED_RECEIVERS = new Set(['project']);
+
 /**
  * @param {string | null} receiver
  * @param {Set<string>} allowed
@@ -1515,6 +1519,53 @@ function isAllowedJvmToolchainDeclarationReceiver(receiver) {
  */
 /**
  * @param {string} stripped
+ * @param {number} javaKeywordIndex
+ * @returns {boolean}
+ */
+export function isAllowedJavaExtensionBlockStart(stripped, javaKeywordIndex) {
+  const before = normalizeDottedReceiverPrefix(stripped.slice(0, javaKeywordIndex));
+  const receiverMatch = before.match(/(?:^|[^\w.])([\w]+(?:\.[\w]+)*)\.$/);
+  if (!receiverMatch) {
+    return true;
+  }
+  return JAVA_EXTENSION_BLOCK_ALLOWED_RECEIVERS.has(receiverMatch[1]);
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {{ index: number, kind: 'chain', body: string }[]}
+ */
+export function collectJavaToolchainPropertyChainDeclarations(stripped, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
+  const writes = [
+    ...collectIdentifierAssignmentWrites(stripped, 'languageVersion', scan),
+    ...collectPropertySetWrites(stripped, 'languageVersion', scan),
+    ...collectPropertyMethodCallWrites(stripped, 'languageVersion', scan),
+    ...collectJavaBeanSetterWrites(stripped, 'setLanguageVersion', scan),
+  ];
+
+  return writes
+    .filter((write) => {
+      if (indexInsideRanges(write.index, extRanges)) {
+        return false;
+      }
+      const receiver = explicitReceiverChainBefore(stripped, write.index);
+      if (receiver === null) {
+        return false;
+      }
+      return JAVA_TOOLCHAIN_PROPERTY_CHAIN_RECEIVERS.has(receiver);
+    })
+    .map((write) => ({
+      index: write.index,
+      kind: 'chain',
+      body: write.expression,
+    }));
+}
+
+/**
+ * @param {string} stripped
  * @param {string} masked
  * @returns {{ index: number, kind: 'block', body: string }[]}
  */
@@ -1526,6 +1577,9 @@ export function collectJavaExtensionToolchainDeclarations(stripped, masked) {
 
   for (const javaMatch of scan.matchAll(/\bjava\s*\{/g)) {
     const javaBlockStart = javaMatch.index;
+    if (!isAllowedJavaExtensionBlockStart(stripped, javaMatch.index)) {
+      continue;
+    }
     if (extRanges.some((range) => javaBlockStart >= range.start && javaBlockStart < range.end)) {
       continue;
     }
@@ -1558,11 +1612,11 @@ export function isJvmToolchainInKotlinScope(stripped, masked, index) {
     return false;
   }
 
-  if (
-    collectJavaExtensionToolchainDeclarations(stripped, masked).some(
-      (declaration) => declaration.index === index,
-    )
-  ) {
+  const javaToolchainDeclarations = [
+    ...collectJavaExtensionToolchainDeclarations(stripped, masked),
+    ...collectJavaToolchainPropertyChainDeclarations(stripped, masked),
+  ];
+  if (javaToolchainDeclarations.some((declaration) => declaration.index === index)) {
     return true;
   }
 
@@ -1815,6 +1869,7 @@ export function collectJvmToolchainDeclarations(stripped, masked) {
   }
 
   declarations.push(...collectJavaExtensionToolchainDeclarations(stripped, scan));
+  declarations.push(...collectJavaToolchainPropertyChainDeclarations(stripped, scan));
 
   const scoped = declarations.filter((declaration) =>
     isJvmToolchainInKotlinScope(stripped, scan, declaration.index),
@@ -1831,6 +1886,9 @@ export function collectJvmToolchainDeclarations(stripped, masked) {
 export function evaluateJvmToolchainDeclaration(declaration, masked) {
   if (declaration.kind === 'call') {
     return validateJvmToolchainCallArgument(declaration.body);
+  }
+  if (declaration.kind === 'chain') {
+    return validateJavaLanguageVersionExpression(declaration.body);
   }
   return validateJvmToolchainBlockBody(declaration.body, masked);
 }
@@ -1891,8 +1949,8 @@ export function validateJvmToolchainCalls(stripped, masked, maskOptions) {
   if (failed) {
     const message =
       failed.result.reason === 'unverified' || failed.result.reason === 'missing_language_version'
-        ? 'Every jvmToolchain declaration must target Java 21 with an exact literal (jvmToolchain(21) or JavaLanguageVersion.of(21)).'
-        : 'Every jvmToolchain declaration must use Java 21; found a conflicting override.';
+        ? 'Every jvmToolchain or java toolchain declaration must target Java 21 with an exact literal (jvmToolchain(21), java { toolchain { languageVersion ... } }, java.toolchain.languageVersion, or JavaLanguageVersion.of(21)).'
+        : 'Every jvmToolchain or java toolchain declaration must use Java 21; found a conflicting override.';
     return { ok: false, message };
   }
 
@@ -1900,7 +1958,8 @@ export function validateJvmToolchainCalls(stripped, masked, maskOptions) {
   if (!last?.result.ok || last.result.version !== '21') {
     return {
       ok: false,
-      message: 'The last jvmToolchain declaration must target Java 21.',
+      message:
+        'The last jvmToolchain or java toolchain declaration must target Java 21.',
     };
   }
 
@@ -1972,7 +2031,7 @@ export function validateKotlinJvmTarget(stripped, masked, maskOptions, gradlePat
   return {
     ok: false,
     message:
-      `Kotlin is used in ${gradleFileMessageLabel(gradlePath)}; set jvmTarget to 21 (e.g. jvmTarget = "21", JvmTarget.JVM_21, or jvmToolchain(21)).`,
+      `Kotlin is used in ${gradleFileMessageLabel(gradlePath)}; set jvmTarget to 21 (e.g. jvmTarget = "21", JvmTarget.JVM_21, jvmToolchain(21), or java { toolchain { languageVersion ... } }).`,
   };
 }
 
