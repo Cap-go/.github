@@ -75,6 +75,56 @@ android {
     assert.match(result.message, /sourceCompatibility/);
   });
 
+  it('fails when string compatibility overrides follow JavaVersion.VERSION_21', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+    sourceCompatibility = '17'
+    targetCompatibility = '17'
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /sourceCompatibility|targetCompatibility/);
+  });
+
+  it('fails on sourceCompatibility 17 without equals', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility 17
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /sourceCompatibility/);
+  });
+
+  it('fails on jvmToolchain(17) for Kotlin projects', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(17)
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmToolchain/);
+  });
+
   it('fails when compatibility lines exist only in comments', () => {
     const content = `
 android {

@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SOURCE_COMPAT_ASSIGN_RE = /\bsourceCompatibility\s*=?\s*(JavaVersion\.VERSION_\d+)\b/g;
-const TARGET_COMPAT_ASSIGN_RE = /\btargetCompatibility\s*=?\s*(JavaVersion\.VERSION_\d+)\b/g;
+const ALLOWED_JAVA_COMPAT_VALUE = 'JavaVersion.VERSION_21';
+
+const JVM_TOOLCHAIN_RE = /\bjvmToolchain\s*\(\s*(\d+)\s*\)/g;
 
 const KOTLIN_PLUGIN_RE =
   /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b|kotlin\s*\(\s*["']android["']\s*\)/;
@@ -17,7 +18,6 @@ const JVM_TARGET_EXPLICIT_VALUE_RES = [
   /\bjvmTarget\.set\s*\(\s*(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_(\d+)\b/g,
 ];
 
-const JVM_TOOLCHAIN_21_RE = /\bjvmToolchain\s*\(\s*21\s*\)/;
 const JVM_TARGET_ENUM_21_RE = /\bJvmTarget\.JVM_21\b/;
 
 /**
@@ -86,28 +86,89 @@ export function usesKotlin(stripped) {
 }
 
 /**
+ * @param {string} raw
+ * @returns {string}
+ */
+export function normalizeCompatAssignmentValue(raw) {
+  return raw.trim().replace(/,+$/, '');
+}
+
+/**
+ * @param {string} value
+ * @returns {boolean}
+ */
+export function isAllowedJavaCompatValue(value) {
+  return normalizeCompatAssignmentValue(value) === ALLOWED_JAVA_COMPAT_VALUE;
+}
+
+/**
  * @param {string} stripped
- * @param {RegExp} assignRe
+ * @param {'sourceCompatibility' | 'targetCompatibility'} label
+ * @returns {string[]}
+ */
+export function collectCompatibilityAssignments(stripped, label) {
+  const patterns = [
+    new RegExp(String.raw`\b${label}\s*=\s*([^\n;{}]+)`, 'g'),
+    new RegExp(String.raw`\b${label}\s+(?!=\s*)([^\n;{}]+)`, 'g'),
+    new RegExp(String.raw`\b${label}\.set\s*\(\s*([^)]+)\)`, 'g'),
+  ];
+
+  const values = [];
+  for (const re of patterns) {
+    for (const match of stripped.matchAll(re)) {
+      values.push(normalizeCompatAssignmentValue(match[1]));
+    }
+  }
+  return values;
+}
+
+/**
+ * @param {string} stripped
  * @param {'sourceCompatibility' | 'targetCompatibility'} label
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
-export function validateJavaVersionAssignments(stripped, assignRe, label) {
-  const versions = [];
-  for (const match of stripped.matchAll(assignRe)) {
-    versions.push(match[1]);
-  }
+export function validateJavaVersionAssignments(stripped, label) {
+  const assignments = collectCompatibilityAssignments(stripped, label);
 
-  if (versions.length === 0) {
+  if (assignments.length === 0) {
     return {
       ok: false,
       message: `${label} must be set to JavaVersion.VERSION_21 (e.g. ${label} JavaVersion.VERSION_21).`,
     };
   }
 
-  if (versions.some((v) => v !== 'JavaVersion.VERSION_21')) {
+  if (assignments.some((value) => !isAllowedJavaCompatValue(value))) {
     return {
       ok: false,
       message: `Every ${label} assignment must be JavaVersion.VERSION_21; found conflicting values.`,
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * @param {string} stripped
+ * @returns {string[]}
+ */
+export function collectJvmToolchainVersions(stripped) {
+  return [...stripped.matchAll(JVM_TOOLCHAIN_RE)].map((match) => match[1]);
+}
+
+/**
+ * @param {string} stripped
+ * @returns {{ ok: true } | { ok: false, message: string }}
+ */
+export function validateJvmToolchainCalls(stripped) {
+  const versions = collectJvmToolchainVersions(stripped);
+  if (versions.length === 0) {
+    return { ok: true };
+  }
+
+  if (versions.some((version) => version !== '21')) {
+    return {
+      ok: false,
+      message: 'Every jvmToolchain() call must use 21 (e.g. jvmToolchain(21)).',
     };
   }
 
@@ -146,7 +207,8 @@ export function validateKotlinJvmTarget(stripped) {
     };
   }
 
-  if (JVM_TOOLCHAIN_21_RE.test(stripped) || JVM_TARGET_ENUM_21_RE.test(stripped)) {
+  const toolchainVersions = collectJvmToolchainVersions(stripped);
+  if (toolchainVersions.includes('21') || JVM_TARGET_ENUM_21_RE.test(stripped)) {
     return { ok: true };
   }
 
@@ -172,22 +234,19 @@ export function validateGradleContent(content) {
     };
   }
 
-  const sourceResult = validateJavaVersionAssignments(
-    stripped,
-    SOURCE_COMPAT_ASSIGN_RE,
-    'sourceCompatibility',
-  );
+  const sourceResult = validateJavaVersionAssignments(stripped, 'sourceCompatibility');
   if (!sourceResult.ok) {
     return sourceResult;
   }
 
-  const targetResult = validateJavaVersionAssignments(
-    stripped,
-    TARGET_COMPAT_ASSIGN_RE,
-    'targetCompatibility',
-  );
+  const targetResult = validateJavaVersionAssignments(stripped, 'targetCompatibility');
   if (!targetResult.ok) {
     return targetResult;
+  }
+
+  const toolchainResult = validateJvmToolchainCalls(stripped);
+  if (!toolchainResult.ok) {
+    return toolchainResult;
   }
 
   if (usesKotlin(stripped)) {
