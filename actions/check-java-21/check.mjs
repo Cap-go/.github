@@ -1713,8 +1713,47 @@ export function hasDottedReceiverBefore(stripped, index, receiverWithDot) {
  * @param {number} index start index of a property identifier
  * @returns {string | null}
  */
+function canonicalizeExtensionLookupReceivers(before) {
+  const replacements = [
+    {
+      canonical: 'java',
+      typeNames: 'JavaPluginExtension',
+      extName: 'java',
+    },
+    {
+      canonical: 'android',
+      typeNames: 'LibraryExtension|AppExtension|BaseExtension|CommonExtension|TestedExtension',
+      extName: 'android',
+    },
+    {
+      canonical: 'kotlin',
+      typeNames:
+        'KotlinAndroidProjectExtension|KotlinJvmProjectExtension|KotlinProjectExtension|KotlinMultiplatformExtension',
+      extName: 'kotlin',
+    },
+  ];
+  let normalized = before;
+  for (const { canonical, typeNames, extName } of replacements) {
+    const typeArg = `(?:[\\w.]+\\.)?(?:${typeNames})(?:\\s*(?:::\\s*class(?:\\.java)?|\\.class))?`;
+    const typeGeneric = `<\\s*(?:[\\w.]+\\.)?(?:${typeNames})\\s*>\\s*\\(\\s*\\)`;
+    const extPrefix = `(?:project\\s*\\??\\.\\s*)?(?:extensions|getExtensions\\s*\\(\\s*\\))\\s*\\??\\.\\s*`;
+    const projPrefix = `(?:project\\s*\\??\\.\\s*)?`;
+    const quotedName = `(?:'${extName}'|"${extName}")`;
+    const lookupExpr =
+      `(?:${extPrefix}(?:getByType|findByType)\\s*(?:${typeGeneric}|\\(\\s*${typeArg}\\s*\\))` +
+      `|${extPrefix}(?:getByName|findByName)\\s*\\(\\s*${quotedName}\\s*\\)` +
+      `|${projPrefix}the\\s*(?:${typeGeneric}|\\(\\s*${typeArg}\\s*\\)))`;
+    const wrappedOrCast = `(?:\\(\\s*${lookupExpr}(?:\\s+as\\??\\s+(?:[\\w.]+\\.)?(?:${typeNames}))?\\s*\\)|${lookupExpr})`;
+    const re = new RegExp(`(^|[^\\w.])${wrappedOrCast}(?=\\s*\\??\\.)`, 'g');
+    normalized = normalized.replace(re, `$1${canonical}`);
+  }
+  return normalized;
+}
+
 export function explicitReceiverChainBefore(stripped, index) {
-  const before = normalizeDottedReceiverPrefix(stripped.slice(0, index));
+  const before = canonicalizeExtensionLookupReceivers(
+    normalizeDottedReceiverPrefix(stripped.slice(0, index)),
+  );
   const match = before.match(
     /(?:^|[^\w.?])([\w]+(?:\s*\(\s*\))?(?:\??\.[\w]+(?:\s*\(\s*\))?)*)\??\.$/,
   );

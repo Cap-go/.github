@@ -4848,4 +4848,89 @@ other.configure<JavaPluginExtension> {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('collects Java toolchain property chains and blocks through typed extension lookups', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-java-21-'));
+    try {
+      const ktsFile = path.join(dir, 'build.gradle.kts');
+      fs.writeFileSync(
+        ktsFile,
+        `
+plugins {
+  id("com.android.library")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.set(JavaLanguageVersion.of(21))
+  }
+}
+extensions.getByType<JavaPluginExtension>().toolchain.languageVersion.set(JavaLanguageVersion.of(17))
+`,
+      );
+      assert.equal(checkGradleFile(ktsFile).ok, false);
+
+      fs.writeFileSync(
+        ktsFile,
+        `
+plugins {
+  id("com.android.library")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+the<JavaPluginExtension>().toolchain.languageVersion.set(JavaLanguageVersion.of(17))
+`,
+      );
+      assert.equal(checkGradleFile(ktsFile).ok, false);
+
+      fs.writeFileSync(
+        ktsFile,
+        `
+plugins {
+  id("com.android.library")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+project.extensions.findByType(JavaPluginExtension::class.java)?.toolchain {
+  languageVersion.set(JavaLanguageVersion.of(17))
+}
+`,
+      );
+      assert.equal(checkGradleFile(ktsFile).ok, false);
+
+      fs.writeFileSync(
+        ktsFile,
+        `
+plugins {
+  id("com.android.library")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+extensions.getByType<JavaPluginExtension>().toolchain.languageVersion.set(JavaLanguageVersion.of(21))
+other.the<JavaPluginExtension>().toolchain.languageVersion.set(JavaLanguageVersion.of(17))
+`,
+      );
+      const valid = checkGradleFile(ktsFile);
+      assert.equal(valid.ok, true, JSON.stringify(valid));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
