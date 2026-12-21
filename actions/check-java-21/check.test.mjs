@@ -148,6 +148,47 @@ ext {
   });
 });
 
+describe('Kotlin nested block comments in stripComments', () => {
+  const nestedCommentFakeConfig = `
+android {
+  compileOptions {
+  }
+}
+/*
+outer
+/* Java version */
+compileOptions {
+  sourceCompatibility = JavaVersion.VERSION_21
+  targetCompatibility = JavaVersion.VERSION_21
+}
+still outer
+*/
+`;
+
+  it('fails Kotlin DSL when Java 21 config is inside nested outer block comment', () => {
+    assert.equal(
+      validateGradleContent(nestedCommentFakeConfig, { kotlinDsl: true }).ok,
+      false,
+    );
+  });
+
+  it('fails Groovy when fake config is exposed after first block comment terminator', () => {
+    const groovyContent = `
+android {
+  compileOptions {
+  }
+}
+/* outer
+/* inner */
+sourceCompatibility = JavaVersion.VERSION_21
+targetCompatibility = JavaVersion.VERSION_21
+tail */
+`;
+    const result = validateGradleContent(groovyContent, { kotlinDsl: false });
+    assert.equal(result.ok, false);
+  });
+});
+
 describe('slashy string braces in configuration blocks', () => {
   it('fails when slashy closing brace precedes Java 17 overrides in compileOptions', () => {
     const content = `
@@ -1425,6 +1466,29 @@ describe('checkGradleFile', () => {
     const file = path.join(dir, 'build.gradle');
     fs.writeFileSync(file, JAVA_21_COMPILE);
     assert.equal(checkGradleFile(file).ok, true);
+    fs.rmSync(dir, { recursive: true });
+  });
+
+  it('fails build.gradle.kts when Java 21 config is inside nested block comment', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-java-21-'));
+    const file = path.join(dir, 'build.gradle.kts');
+    const content = `
+android {
+  compileOptions {
+  }
+}
+/*
+outer
+/* Java version */
+compileOptions {
+  sourceCompatibility = JavaVersion.VERSION_21
+  targetCompatibility = JavaVersion.VERSION_21
+}
+still outer
+*/
+`;
+    fs.writeFileSync(file, content);
+    assert.equal(checkGradleFile(file).ok, false);
     fs.rmSync(dir, { recursive: true });
   });
 });

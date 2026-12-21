@@ -852,10 +852,20 @@ export function collectPropertyMethodCallWrites(stripped, propertyName, masked) 
 }
 
 /**
+ * @param {string} gradlePath
+ * @returns {boolean}
+ */
+export function isKotlinDslGradlePath(gradlePath) {
+  return /\.kts$/i.test(gradlePath);
+}
+
+/**
  * @param {string} code
+ * @param {{ nestedBlockComments?: boolean }} [options]
  * @returns {string}
  */
-export function stripComments(code) {
+export function stripComments(code, options = {}) {
+  const nestedBlockComments = options.nestedBlockComments === true;
   let result = '';
   let i = 0;
   const len = code.length;
@@ -926,13 +936,26 @@ export function stripComments(code) {
     if (ch === '/' && next === '*') {
       const before = result.length > 0 ? result[result.length - 1] : '';
       i += 2;
-      while (i < len && !(code[i] === '*' && code[i + 1] === '/')) {
+      let commentDepth = 1;
+      while (i < len && commentDepth > 0) {
+        if (nestedBlockComments && code[i] === '/' && code[i + 1] === '*') {
+          commentDepth += 1;
+          i += 2;
+          continue;
+        }
+        if (code[i] === '*' && code[i + 1] === '/') {
+          commentDepth -= 1;
+          i += 2;
+          if (commentDepth === 0) {
+            break;
+          }
+          continue;
+        }
         if (code[i] === '\n' || code[i] === '\r') {
           result += code[i];
         }
         i += 1;
       }
-      i += 2;
       const after = i < len ? code[i] : '';
       if (/\w/.test(before) && /\w/.test(after)) {
         result += ' ';
@@ -1656,8 +1679,10 @@ export function validateKotlinJvmTarget(stripped, masked) {
  * @param {string} content
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
-export function validateGradleContent(content) {
-  const stripped = stripComments(content);
+export function validateGradleContent(content, options = {}) {
+  const stripped = stripComments(content, {
+    nestedBlockComments: options.kotlinDsl === true,
+  });
   const masked = maskStringLiterals(stripped);
 
   if (!/\bcompileOptions\b/.test(masked)) {
@@ -1706,7 +1731,7 @@ export function checkGradleFile(gradlePath) {
   }
 
   const content = fs.readFileSync(gradlePath, 'utf8');
-  return validateGradleContent(content);
+  return validateGradleContent(content, { kotlinDsl: isKotlinDslGradlePath(gradlePath) });
 }
 
 function main() {
