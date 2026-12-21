@@ -286,4 +286,98 @@ android {
       },
     );
   });
+
+  it('accepts multiline provider member calls like jvmTarget\n.set(...)', () => {
+    withTempGradle(
+      'build.gradle.kts',
+      `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget
+      .set(JvmTarget.JVM_21)
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, true, res.errors.join('\n'));
+      },
+    );
+  });
+
+  it('accepts parenthesized sourceCompatibility(...) and targetCompatibility(...) calls', () => {
+    withTempGradle(
+      'build.gradle',
+      `
+android {
+  compileOptions {
+    sourceCompatibility(JavaVersion.VERSION_21)
+    targetCompatibility(JavaVersion.VERSION_21)
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, true, res.errors.join('\n'));
+      },
+    );
+  });
+
+  it('ignores Kotlin compilerOptions.languageVersion while still validating JDK toolchains', () => {
+    withTempGradle(
+      'build.gradle.kts',
+      `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_21)
+    languageVersion.set(KotlinVersion.KOTLIN_2_0)
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, true, res.errors.join('\n'));
+      },
+    );
+  });
+
+  it('does not count declarations inside triple-quoted or single-line string literals', () => {
+    withTempGradle(
+      'build.gradle',
+      `
+def example = '''
+sourceCompatibility JavaVersion.VERSION_21
+targetCompatibility JavaVersion.VERSION_21
+'''
+def note = "sourceCompatibility = JavaVersion.VERSION_21"
+android {
+  compileOptions {}
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /Missing sourceCompatibility/);
+        assert.match(res.errors.join('\n'), /Missing targetCompatibility/);
+      },
+    );
+  });
 });

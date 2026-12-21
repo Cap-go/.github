@@ -4,7 +4,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /**
- * Strip // line comments and /* block comments *\/ while preserving string literals.
+ * Strip // line comments, /* block comments *\/, and triple-quoted string bodies
+ * while preserving single-line string literals and line numbers.
  * @param {string} source
  * @returns {string}
  */
@@ -24,10 +25,28 @@ export function stripComments(source) {
         i += 2;
         continue;
       }
-      if (ch === quote) {
+      if (ch === quote || ch === '\n') {
         quote = null;
       }
       i += 1;
+      continue;
+    }
+
+    if (
+      (ch === '"' && next === '"' && source[i + 2] === '"') ||
+      (ch === "'" && next === "'" && source[i + 2] === "'")
+    ) {
+      const delim = ch.repeat(3);
+      out += delim;
+      i += 3;
+      while (i < source.length && source.slice(i, i + 3) !== delim) {
+        out += source[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (source.slice(i, i + 3) === delim) {
+        out += delim;
+        i += 3;
+      }
       continue;
     }
 
@@ -64,12 +83,38 @@ export function stripComments(source) {
   return out;
 }
 
+/**
+ * Return true if index falls inside a single-line string literal.
+ * @param {string} text
+ * @param {number} index
+ * @returns {boolean}
+ */
+function isInsideStringLiteral(text, index) {
+  const lineStart = text.lastIndexOf('\n', index - 1) + 1;
+  let quote = null;
+  for (let i = lineStart; i < index; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    }
+  }
+  return quote !== null;
+}
+
 const JAVA_21_COMPAT_RE = /^(?:JavaVersion\.VERSION_21|VERSION_21|['"]?(?:21|1\.21)['"]?)$/;
 const JVM_21_TARGET_RE = /^(?:(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_21|JVM_21|['"]?(?:21|1\.21)['"]?)$/;
 const TOOLCHAIN_21_RE = /^(?:(?:JavaLanguageVersion\.of\s*\(\s*)?['"]?21['"]?(?:\s*\))?)$/;
 
 /**
- * Extract RHS values for assignments or .set(...) calls on a property name.
+ * Extract RHS values for assignments, direct calls, or .set(...) / .convention(...) calls on a property name.
  * @param {string} text
  * @param {string} prop
  * @returns {string[]}
@@ -77,12 +122,20 @@ const TOOLCHAIN_21_RE = /^(?:(?:JavaLanguageVersion\.of\s*\(\s*)?['"]?21['"]?(?:
 function collectPropertyValues(text, prop) {
   const values = [];
   const patterns = [
-    new RegExp(`\\b${prop}\\s*(?:=|\\s+)\\s*([^\\n;{}]+)`, 'g'),
-    new RegExp(`\\b${prop}\\s*\\.\\s*(?:set|convention)\\s*\\(\\s*((?:JavaLanguageVersion\\.of\\s*\\([^)]*\\)|[^\\n)]+))\\s*\\)`, 'g'),
+    new RegExp(`\\b${prop}[ \\t]*=[ \\t]*([^\\n;{}]+)`, 'g'),
+    new RegExp(`\\b${prop}[ \\t]+(?![.=])([^\\n;{}]+)`, 'g'),
+    new RegExp(`\\b${prop}[ \\t]*\\(\\s*([^)\\n{}]+)\\s*\\)`, 'g'),
+    new RegExp(
+      `\\b${prop}\\s*\\.\\s*(?:set|convention)\\s*\\(\\s*((?:JavaLanguageVersion\\.of\\s*\\([^)]*\\)|[^\\n)]+))\\s*\\)`,
+      'g',
+    ),
   ];
 
   for (const re of patterns) {
     for (const match of text.matchAll(re)) {
+      if (isInsideStringLiteral(text, match.index ?? 0)) {
+        continue;
+      }
       const value = match[1].trim().replace(/[,;]+$/, '').trim();
       if (value && !value.startsWith('{') && !value.startsWith('(')) {
         values.push(value);
@@ -93,20 +146,25 @@ function collectPropertyValues(text, prop) {
 }
 
 /**
- * Extract arguments from jvmToolchain(...) calls and languageVersion assignments.
+ * Extract arguments from jvmToolchain(...) calls and JDK toolchain languageVersion settings.
  * @param {string} text
  * @returns {string[]}
  */
 function collectToolchainValues(text) {
   const values = [];
-  for (const match of text.matchAll(/\bjvmToolchain\s*(?:\(\s*([^)\n{}]+)\s*\)|\s+([^\s\n;{}]+))/g)) {
+  for (const match of text.matchAll(/\bjvmToolchain\s*(?:\(\s*([^)\n{}]+)\s*\)|[ \t]+([^\s\n;{}]+))/g)) {
+    if (isInsideStringLiteral(text, match.index ?? 0)) {
+      continue;
+    }
     const raw = (match[1] ?? match[2] ?? '').trim();
     if (raw) {
       values.push(raw);
     }
   }
   for (const value of collectPropertyValues(text, 'languageVersion')) {
-    values.push(value);
+    if (/^JavaLanguageVersion\b/.test(value)) {
+      values.push(value);
+    }
   }
   return values;
 }
