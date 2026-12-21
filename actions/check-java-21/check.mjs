@@ -2417,9 +2417,8 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
  * @param {string} masked
  * @returns {{ start: number, end: number }[]}
  */
-function collectKotlinOptionsBlockRanges(stripped, masked) {
-  const androidRanges = collectAndroidBlockRanges(stripped, masked);
-  const kotlinRanges = [
+export function collectKotlinBlockRanges(stripped, masked) {
+  return [
     ...collectFilteredBlockBodyRanges(
       stripped,
       masked,
@@ -2433,6 +2432,11 @@ function collectKotlinOptionsBlockRanges(stripped, masked) {
       /^(['"])kotlin\1(?:\s*,|\s*$)/,
     ),
   ];
+}
+
+function collectKotlinOptionsBlockRanges(stripped, masked) {
+  const androidRanges = collectAndroidBlockRanges(stripped, masked);
+  const kotlinRanges = collectKotlinBlockRanges(stripped, masked);
   const enclosingParents = [...androidRanges, ...kotlinRanges];
   const allowOptionsBlockStart = (text, index) => {
     if (isAllowedKotlinOptionsConfigurationBlockStart(text, index)) {
@@ -2468,18 +2472,7 @@ function collectKotlinOptionsBlockRanges(stripped, masked) {
 export function collectKotlinConfigBlockRanges(stripped, masked) {
   return [
     ...collectKotlinOptionsBlockRanges(stripped, masked),
-    ...collectFilteredBlockBodyRanges(
-      stripped,
-      masked,
-      /\bkotlin(?:\s*\(\s*\)|\s*\()?\s*\{/g,
-      isAllowedKotlinConfigurationBlockStart,
-    ),
-    ...collectTypedExtensionBlockRanges(
-      stripped,
-      masked,
-      /\b(?:Kotlin(?:Android|Jvm|Multiplatform)?ProjectExtension|KotlinMultiplatformExtension|KotlinBaseExtension)\b/,
-      /^(['"])kotlin\1(?:\s*,|\s*$)/,
-    ),
+    ...collectKotlinBlockRanges(stripped, masked),
     ...collectKotlinCompileTaskConfigureRanges(stripped, masked),
   ];
 }
@@ -2951,12 +2944,7 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
   }
   const enclosingParents = [
     ...collectAndroidBlockRanges(stripped, masked),
-    ...collectFilteredBlockBodyRanges(
-      stripped,
-      masked,
-      /\bkotlin(?:\s*\(\s*\)|\s*\()?\s*\{/g,
-      isAllowedKotlinConfigurationBlockStart,
-    ),
+    ...collectKotlinBlockRanges(stripped, masked),
   ].filter((range) => writeIndex >= range.start && writeIndex < range.end);
   for (const parent of enclosingParents) {
     if (
