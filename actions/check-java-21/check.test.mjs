@@ -33,6 +33,29 @@ android {
     assert.equal(validateGradleContent(content).ok, true);
   });
 
+  it('passes multiline assignments after equals', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility =
+      JavaVersion.VERSION_21
+    targetCompatibility =
+      JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget =
+      '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
   it('passes with aligned multi-space assignments', () => {
     const content = `
 plugins {
@@ -202,6 +225,29 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
   it('fails when jvmToolchain(21) is paired with jvmTarget 17', () => {
     const content = `${kotlinJvmBase}
     jvmTarget = '17'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('fails when jvmToolchain(21) is paired with provider jvmTarget.set JVM_17', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.set(provider { org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 })
   }
 }
 `;

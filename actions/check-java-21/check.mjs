@@ -11,13 +11,11 @@ const KOTLIN_PLUGIN_RE =
   /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b|kotlin\s*\(\s*["']android["']\s*\)/;
 const KOTLIN_OPTIONS_RE = /\bkotlinOptions\b|\bcompilerOptions\b/;
 
-const ASSIGNMENT_SEPARATOR = '(?:[ \\t]*=[ \\t]*|[ \\t]+)';
-const ASSIGNMENT_VALUE = '([^=\\s\\r\\n;{}][^\\r\\n;{}]*)';
-
-const JVM_TARGET_SET_RE =
-  /\bjvmTarget\.set\s*\(\s*(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_(\d+)\b/g;
+const ASSIGNMENT_SEPARATOR = '(?:[ \\t]*=\\s*|[ \\t]+)';
+const ASSIGNMENT_VALUE = '([^=\\s;{}][^\\r\\n;{}]*)';
 
 const JVM_TARGET_ENUM_21_RE = /\bJvmTarget\.JVM_21\b/;
+const JAVA_VERSION_ENUM_RE = /\bJavaVersion\.VERSION_\d+\b/g;
 
 /**
  * @param {string} identifier
@@ -28,6 +26,71 @@ export function createIdentifierAssignmentRe(identifier) {
     String.raw`\b${identifier}${ASSIGNMENT_SEPARATOR}${ASSIGNMENT_VALUE}`,
     'g',
   );
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} openParenIndex
+ * @returns {string | null}
+ */
+export function extractBalancedParenContent(stripped, openParenIndex) {
+  if (stripped[openParenIndex] !== '(') {
+    return null;
+  }
+
+  let depth = 0;
+  const start = openParenIndex + 1;
+
+  for (let i = openParenIndex; i < stripped.length; i += 1) {
+    const ch = stripped[i];
+
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < stripped.length) {
+        if (stripped[i] === '\\' && i + 1 < stripped.length) {
+          i += 2;
+          continue;
+        }
+        if (stripped[i] === quote) {
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        return stripped.slice(start, i);
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} propertyName
+ * @returns {string[]}
+ */
+export function collectPropertySetArguments(stripped, propertyName) {
+  const marker = new RegExp(String.raw`\b${propertyName}\.set\s*\(`, 'g');
+  const argumentsList = [];
+
+  for (const match of stripped.matchAll(marker)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    if (inner !== null) {
+      argumentsList.push(inner.trim());
+    }
+  }
+
+  return argumentsList;
 }
 
 /**
@@ -112,6 +175,24 @@ export function isAllowedJavaCompatValue(value) {
 }
 
 /**
+ * @param {string} inner
+ * @returns {boolean}
+ */
+export function isAllowedJavaCompatSetArgument(inner) {
+  const trimmed = normalizeCompatAssignmentValue(inner);
+  if (isAllowedJavaCompatValue(trimmed)) {
+    return true;
+  }
+
+  const versions = [...inner.matchAll(JAVA_VERSION_ENUM_RE)].map((match) => match[0]);
+  if (versions.length === 0) {
+    return false;
+  }
+
+  return versions.every((version) => version === ALLOWED_JAVA_COMPAT_VALUE);
+}
+
+/**
  * @param {string} stripped
  * @param {'sourceCompatibility' | 'targetCompatibility'} label
  * @returns {string[]}
@@ -121,10 +202,8 @@ export function collectCompatibilityAssignments(stripped, label) {
   for (const match of stripped.matchAll(createIdentifierAssignmentRe(label))) {
     values.push(normalizeCompatAssignmentValue(match[1]));
   }
-  for (const match of stripped.matchAll(
-    new RegExp(String.raw`\b${label}\.set\s*\(\s*([^)]+)\)`, 'g'),
-  )) {
-    values.push(normalizeCompatAssignmentValue(match[1]));
+  for (const inner of collectPropertySetArguments(stripped, label)) {
+    values.push(normalizeCompatAssignmentValue(inner));
   }
   return values;
 }
@@ -147,6 +226,20 @@ export function parseJvmTargetVersionFromAssignment(raw) {
 }
 
 /**
+ * @param {string} inner
+ * @returns {string[]}
+ */
+export function jvmTargetVersionsFromSetArgument(inner) {
+  const fromEnum = [...inner.matchAll(/JvmTarget\.JVM_(\d+)/g)].map((match) => match[1]);
+  if (fromEnum.length > 0) {
+    return fromEnum;
+  }
+
+  const single = parseJvmTargetVersionFromAssignment(inner);
+  return single ? [single] : ['invalid'];
+}
+
+/**
  * @param {string} stripped
  * @param {'sourceCompatibility' | 'targetCompatibility'} label
  * @returns {{ ok: true } | { ok: false, message: string }}
@@ -161,7 +254,11 @@ export function validateJavaVersionAssignments(stripped, label) {
     };
   }
 
-  if (assignments.some((value) => !isAllowedJavaCompatValue(value))) {
+  if (
+    assignments.some(
+      (value) => !isAllowedJavaCompatValue(value) && !isAllowedJavaCompatSetArgument(value),
+    )
+  ) {
     return {
       ok: false,
       message: `Every ${label} assignment must be JavaVersion.VERSION_21; found conflicting values.`,
@@ -209,8 +306,8 @@ export function collectExplicitJvmTargetVersions(stripped) {
     const version = parseJvmTargetVersionFromAssignment(match[1]);
     versions.push(version ?? 'invalid');
   }
-  for (const match of stripped.matchAll(JVM_TARGET_SET_RE)) {
-    versions.push(match[1]);
+  for (const inner of collectPropertySetArguments(stripped, 'jvmTarget')) {
+    versions.push(...jvmTargetVersionsFromSetArgument(inner));
   }
   return versions;
 }
