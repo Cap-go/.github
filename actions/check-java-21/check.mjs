@@ -2566,14 +2566,14 @@ export function collectJvmTargetWrites(stripped, masked) {
     if (
       normReceiver === 'android.kotlinOptions' ||
       normReceiver === 'kotlinOptions' ||
-      enclosing.some((r) => /\bkotlinOptions\s*\{$/.test(stripped.slice(Math.max(0, r.start - 40), r.start + 1)))
+      enclosing.some((r) => /\bkotlinOptions\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
     ) {
       return 'ext:android.kotlinOptions';
     }
     if (
       normReceiver === 'kotlin.compilerOptions' ||
       normReceiver === 'compilerOptions' ||
-      enclosing.some((r) => /\bcompilerOptions\s*\{$/.test(stripped.slice(Math.max(0, r.start - 40), r.start + 1)))
+      enclosing.some((r) => /\bcompilerOptions\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
     ) {
       return 'ext:kotlin.compilerOptions';
     }
