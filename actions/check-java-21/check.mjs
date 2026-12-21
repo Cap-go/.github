@@ -736,7 +736,25 @@ function gradleStatementText(stripped, statementStart) {
       braceDepth === 0 &&
       bracketDepth === 0
     ) {
-      return stripped.slice(statementStart, ch === ';' ? i : i);
+      if (ch === '\n') {
+        let prev = i - 1;
+        while (prev >= statementStart && /[ \t\r]/.test(stripped[prev])) {
+          prev -= 1;
+        }
+        let next = i + 1;
+        while (next < stripped.length && /\s/.test(stripped[next])) {
+          next += 1;
+        }
+        const continuesWithDot =
+          (prev >= statementStart && stripped[prev] === '.') ||
+          stripped[next] === '.' ||
+          (stripped[next] === '?' && stripped[next + 1] === '.');
+        if (continuesWithDot) {
+          i += 1;
+          continue;
+        }
+      }
+      return stripped.slice(statementStart, i);
     }
     i += 1;
   }
@@ -3280,7 +3298,7 @@ export function validateGradleContent(content, options = {}) {
   const maskOptions = { groovySlashyStrings: options.kotlinDsl !== true };
   const masked = maskStringLiterals(stripped, maskOptions);
 
-  if (!/\bcompileOptions\b/.test(masked)) {
+  if (!/\b(?:compileOptions\b|getCompileOptions\s*\(\s*\))/.test(masked)) {
     return {
       ok: false,
       message: `${gradleFileMessageLabel(gradlePath)} must define compileOptions with Java 21 sourceCompatibility and targetCompatibility.`,

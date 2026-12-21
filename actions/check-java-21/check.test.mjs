@@ -4528,4 +4528,58 @@ tasks.withType org.jetbrains.kotlin.gradle.tasks.KotlinCompile, { task ->
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('accepts getter-only getCompileOptions() configurations and multiline plugin apply(false) chains', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-java-21-'));
+    try {
+      const groovyFile = path.join(dir, 'build.gradle');
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android.getCompileOptions().setSourceCompatibility(JavaVersion.VERSION_21)
+android.getCompileOptions().setTargetCompatibility(JavaVersion.VERSION_21)
+`,
+      );
+      const getterValid = checkGradleFile(groovyFile);
+      assert.equal(getterValid.ok, true, JSON.stringify(getterValid));
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android.getCompileOptions().setSourceCompatibility(JavaVersion.VERSION_17)
+android.getCompileOptions().setTargetCompatibility(JavaVersion.VERSION_21)
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      const ktsFile = path.join(dir, 'build.gradle.kts');
+      fs.writeFileSync(
+        ktsFile,
+        `
+plugins {
+  id("com.android.library")
+  id("org.jetbrains.kotlin.android")
+    .version("2.0.0")
+    .apply(false)
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`,
+      );
+      const multilineApplyFalse = checkGradleFile(ktsFile);
+      assert.equal(multilineApplyFalse.ok, true, JSON.stringify(multilineApplyFalse));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
