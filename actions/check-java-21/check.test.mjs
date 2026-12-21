@@ -109,6 +109,45 @@ targetCompatibility = JavaVersion.VERSION_21`;
   });
 });
 
+describe('Kotlin scoped jvmTarget and jvmToolchain writes', () => {
+  const java21KotlinPlugin = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+
+  it('fails when jvmTarget is only in ext extra properties', () => {
+    const content = `
+${java21KotlinPlugin}
+ext {
+  jvmTarget = '21'
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
+  it('fails when languageVersion and jvmToolchain are only in ext', () => {
+    const content = `
+${java21KotlinPlugin}
+ext {
+  languageVersion = JavaLanguageVersion.of(21)
+  jvmToolchain {
+    languageVersion = JavaLanguageVersion.of(21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+});
+
 describe('compileOptions scoped compatibility writes', () => {
   it('fails when Java 21 compat is only in ext extra properties', () => {
     const content = `

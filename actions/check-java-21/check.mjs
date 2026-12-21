@@ -866,9 +866,20 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
  * @param {number} index
  * @returns {boolean}
  */
-export function hasCompileOptionsReceiverBefore(stripped, index) {
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @param {string} receiverWithDot e.g. compileOptions.
+ * @returns {boolean}
+ */
+export function hasDottedReceiverBefore(stripped, index, receiverWithDot) {
   const before = stripped.slice(0, index).replace(/[ \t]+$/g, '');
-  return /(?:^|[^\w.])(?:[\w]+\.)*compileOptions\.$/.test(before);
+  const escaped = receiverWithDot.replace(/\./g, '\\.');
+  return new RegExp(String.raw`(?:^|[^\w.])(?:[\w]+\.)*${escaped}$`).test(before);
+}
+
+export function hasCompileOptionsReceiverBefore(stripped, index) {
+  return hasDottedReceiverBefore(stripped, index, 'compileOptions.');
 }
 
 /**
@@ -893,6 +904,168 @@ export function isWriteInCompileOptionsScope(stripped, masked, index) {
  */
 export function filterCompileOptionsScopedWrites(stripped, masked, writes) {
   return writes.filter((write) => isWriteInCompileOptionsScope(stripped, masked, write.index));
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @param {RegExp} blockOpenRe
+ * @returns {{ start: number, end: number }[]}
+ */
+function collectBlockBodyRanges(stripped, masked, blockOpenRe) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  /** @type {{ start: number, end: number }[]} */
+  const ranges = [];
+
+  for (const match of scan.matchAll(blockOpenRe)) {
+    const openBraceIndex = match.index + match[0].length - 1;
+    const body = extractBalancedBraceContent(stripped, openBraceIndex);
+    if (body !== null) {
+      ranges.push({
+        start: openBraceIndex + 1,
+        end: openBraceIndex + 1 + body.length,
+      });
+    }
+  }
+
+  return ranges;
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {{ start: number, end: number }[]}
+ */
+export function collectExcludedKotlinSpoofBlockRanges(stripped, masked) {
+  return [
+    ...collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g),
+    ...collectBlockBodyRanges(stripped, masked, /\bjava\s*\{/g),
+  ];
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {{ start: number, end: number }[]}
+ */
+export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  /** @type {{ start: number, end: number }[]} */
+  const ranges = [];
+
+  for (const match of scan.matchAll(/\btasks\.withType\s*\(/g)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    if (inner === null || !/KotlinCompile/.test(inner)) {
+      continue;
+    }
+    let afterParen = openParenIndex + inner.length + 1;
+    afterParen = skipHorizontalWhitespace(stripped, afterParen);
+    if (stripped[afterParen] !== '{') {
+      continue;
+    }
+    const body = extractBalancedBraceContent(stripped, afterParen);
+    if (body !== null) {
+      ranges.push({ start: afterParen + 1, end: afterParen + 1 + body.length });
+    }
+  }
+
+  for (const match of scan.matchAll(/\btasks\.withType\s*</g)) {
+    const closeAngle = stripped.indexOf('>', match.index);
+    if (closeAngle === -1) {
+      continue;
+    }
+    const typeArg = stripped.slice(match.index, closeAngle + 1);
+    if (!/KotlinCompile/.test(typeArg)) {
+      continue;
+    }
+    let afterType = skipHorizontalWhitespace(stripped, closeAngle + 1);
+    if (stripped[afterType] !== '{') {
+      continue;
+    }
+    const body = extractBalancedBraceContent(stripped, afterType);
+    if (body !== null) {
+      ranges.push({ start: afterType + 1, end: afterType + 1 + body.length });
+    }
+  }
+
+  return ranges;
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {{ start: number, end: number }[]}
+ */
+export function collectKotlinConfigBlockRanges(stripped, masked) {
+  return [
+    ...collectBlockBodyRanges(stripped, masked, /\b(?:kotlinOptions|compilerOptions|kotlin)\s*\{/g),
+    ...collectKotlinCompileTaskConfigureRanges(stripped, masked),
+  ];
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @param {number} index
+ * @returns {boolean}
+ */
+function indexInsideRanges(index, ranges) {
+  return ranges.some((range) => index >= range.start && index < range.end);
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @param {number} index
+ * @returns {boolean}
+ */
+export function isWriteInKotlinJvmTargetScope(stripped, masked, index) {
+  if (indexInsideRanges(index, collectExcludedKotlinSpoofBlockRanges(stripped, masked))) {
+    return false;
+  }
+
+  if (indexInsideRanges(index, collectKotlinConfigBlockRanges(stripped, masked))) {
+    return true;
+  }
+
+  return (
+    hasDottedReceiverBefore(stripped, index, 'kotlinOptions.') ||
+    hasDottedReceiverBefore(stripped, index, 'compilerOptions.') ||
+    hasDottedReceiverBefore(stripped, index, 'android.kotlinOptions.') ||
+    hasDottedReceiverBefore(stripped, index, 'kotlin.compilerOptions.')
+  );
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @param {number} index
+ * @returns {boolean}
+ */
+export function isJvmToolchainInKotlinScope(stripped, masked, index) {
+  if (indexInsideRanges(index, collectExcludedKotlinSpoofBlockRanges(stripped, masked))) {
+    return false;
+  }
+
+  if (indexInsideRanges(index, collectKotlinConfigBlockRanges(stripped, masked))) {
+    return true;
+  }
+
+  return (
+    hasDottedReceiverBefore(stripped, index, 'kotlin.jvmToolchain') ||
+    hasDottedReceiverBefore(stripped, index, 'kotlin.')
+  );
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @param {{ index: number, expression: string }[]} writes
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function filterKotlinJvmTargetScopedWrites(stripped, masked, writes) {
+  return writes.filter((write) => isWriteInKotlinJvmTargetScope(stripped, masked, write.index));
 }
 
 /**
@@ -1097,8 +1270,12 @@ export function collectJvmToolchainDeclarations(stripped, masked) {
     }
   }
 
-  declarations.sort((left, right) => left.index - right.index);
-  return declarations;
+  const scoped = declarations.filter((declaration) =>
+    isJvmToolchainInKotlinScope(stripped, scan, declaration.index),
+  );
+
+  scoped.sort((left, right) => left.index - right.index);
+  return scoped;
 }
 
 /**
@@ -1195,8 +1372,9 @@ export function collectJvmTargetWrites(stripped, masked) {
   writes.push(...collectPropertyMethodCallWrites(stripped, 'jvmTarget', masked));
   writes.push(...collectJavaBeanSetterWrites(stripped, 'setJvmTarget', masked));
 
-  writes.sort((left, right) => left.index - right.index);
-  return writes;
+  const scoped = filterKotlinJvmTargetScopedWrites(stripped, masked, writes);
+  scoped.sort((left, right) => left.index - right.index);
+  return scoped;
 }
 
 /**
