@@ -3,15 +3,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SOURCE_COMPAT_RE = /\bsourceCompatibility\s*=?\s*JavaVersion\.VERSION_21\b/;
-const TARGET_COMPAT_RE = /\btargetCompatibility\s*=?\s*JavaVersion\.VERSION_21\b/;
+const SOURCE_COMPAT_ASSIGN_RE = /\bsourceCompatibility\s*=?\s*(JavaVersion\.VERSION_\d+)\b/g;
+const TARGET_COMPAT_ASSIGN_RE = /\btargetCompatibility\s*=?\s*(JavaVersion\.VERSION_\d+)\b/g;
 
 const KOTLIN_PLUGIN_RE =
   /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b|kotlin\s*\(\s*["']android["']\s*\)/;
 const KOTLIN_OPTIONS_RE = /\bkotlinOptions\b|\bcompilerOptions\b/;
 
-const JVM_TARGET_21_RE =
-  /\bjvmTarget\s*=\s*['"]21['"]|\bjvmTarget\s*=\s*JvmTarget\.JVM_21\b|\bJvmTarget\.JVM_21\b|\bjvmToolchain\s*\(\s*21\s*\)/;
+const JVM_TARGET_EXPLICIT_VALUE_RES = [
+  /\bjvmTarget\s*=\s*['"](\d+)['"]/g,
+  /\bjvmTarget\s*=\s*JvmTarget\.JVM_(\d+)\b/g,
+  /\bjvmTarget\s+['"](\d+)['"]/g,
+  /\bjvmTarget\.set\s*\(\s*(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_(\d+)\b/g,
+];
+
+const JVM_TOOLCHAIN_21_RE = /\bjvmToolchain\s*\(\s*21\s*\)/;
+const JVM_TARGET_ENUM_21_RE = /\bJvmTarget\.JVM_21\b/;
 
 /**
  * @param {string} code
@@ -79,6 +86,78 @@ export function usesKotlin(stripped) {
 }
 
 /**
+ * @param {string} stripped
+ * @param {RegExp} assignRe
+ * @param {'sourceCompatibility' | 'targetCompatibility'} label
+ * @returns {{ ok: true } | { ok: false, message: string }}
+ */
+export function validateJavaVersionAssignments(stripped, assignRe, label) {
+  const versions = [];
+  for (const match of stripped.matchAll(assignRe)) {
+    versions.push(match[1]);
+  }
+
+  if (versions.length === 0) {
+    return {
+      ok: false,
+      message: `${label} must be set to JavaVersion.VERSION_21 (e.g. ${label} JavaVersion.VERSION_21).`,
+    };
+  }
+
+  if (versions.some((v) => v !== 'JavaVersion.VERSION_21')) {
+    return {
+      ok: false,
+      message: `Every ${label} assignment must be JavaVersion.VERSION_21; found conflicting values.`,
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * @param {string} stripped
+ * @returns {string[]}
+ */
+export function collectExplicitJvmTargetVersions(stripped) {
+  const versions = [];
+  for (const re of JVM_TARGET_EXPLICIT_VALUE_RES) {
+    for (const match of stripped.matchAll(re)) {
+      versions.push(match[1]);
+    }
+  }
+  return versions;
+}
+
+/**
+ * @param {string} stripped
+ * @returns {{ ok: true } | { ok: false, message: string }}
+ */
+export function validateKotlinJvmTarget(stripped) {
+  const explicit = collectExplicitJvmTargetVersions(stripped);
+
+  if (explicit.length > 0) {
+    if (explicit.every((v) => v === '21')) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      message:
+        'Every explicit jvmTarget assignment must target JVM 21; jvmToolchain(21) does not override a non-21 jvmTarget.',
+    };
+  }
+
+  if (JVM_TOOLCHAIN_21_RE.test(stripped) || JVM_TARGET_ENUM_21_RE.test(stripped)) {
+    return { ok: true };
+  }
+
+  return {
+    ok: false,
+    message:
+      'Kotlin is used in android/build.gradle; set jvmTarget to 21 (e.g. jvmTarget = "21", JvmTarget.JVM_21, or jvmToolchain(21)).',
+  };
+}
+
+/**
  * @param {string} content
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
@@ -93,28 +172,29 @@ export function validateGradleContent(content) {
     };
   }
 
-  if (!SOURCE_COMPAT_RE.test(stripped)) {
-    return {
-      ok: false,
-      message:
-        'sourceCompatibility must be set to JavaVersion.VERSION_21 (e.g. sourceCompatibility JavaVersion.VERSION_21).',
-    };
+  const sourceResult = validateJavaVersionAssignments(
+    stripped,
+    SOURCE_COMPAT_ASSIGN_RE,
+    'sourceCompatibility',
+  );
+  if (!sourceResult.ok) {
+    return sourceResult;
   }
 
-  if (!TARGET_COMPAT_RE.test(stripped)) {
-    return {
-      ok: false,
-      message:
-        'targetCompatibility must be set to JavaVersion.VERSION_21 (e.g. targetCompatibility JavaVersion.VERSION_21).',
-    };
+  const targetResult = validateJavaVersionAssignments(
+    stripped,
+    TARGET_COMPAT_ASSIGN_RE,
+    'targetCompatibility',
+  );
+  if (!targetResult.ok) {
+    return targetResult;
   }
 
-  if (usesKotlin(stripped) && !JVM_TARGET_21_RE.test(stripped)) {
-    return {
-      ok: false,
-      message:
-        'Kotlin is used in android/build.gradle; set jvmTarget to 21 (e.g. jvmTarget = "21", JvmTarget.JVM_21, or jvmToolchain(21)).',
-    };
+  if (usesKotlin(stripped)) {
+    const kotlinResult = validateKotlinJvmTarget(stripped);
+    if (!kotlinResult.ok) {
+      return kotlinResult;
+    }
   }
 
   return { ok: true };

@@ -60,6 +60,21 @@ android {
     assert.match(result.message, /sourceCompatibility/);
   });
 
+  it('fails when a later sourceCompatibility assignment is not VERSION_21', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /sourceCompatibility/);
+  });
+
   it('fails when compatibility lines exist only in comments', () => {
     const content = `
 android {
@@ -95,6 +110,50 @@ kotlin {
     const result = validateGradleContent(content);
     assert.equal(result.ok, false);
     assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
+  const kotlinJvmBase = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+`;
+
+  it('fails when jvmToolchain(21) is paired with jvmTarget 17', () => {
+    const content = `${kotlinJvmBase}
+    jvmTarget = '17'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('fails when jvmToolchain(21) is paired with jvmTarget.set(JvmTarget.JVM_17)', () => {
+    const content = `${kotlinJvmBase}
+    jvmTarget.set(JvmTarget.JVM_17)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes when jvmToolchain(21) and jvmTarget 21 are both set', () => {
+    const content = `${kotlinJvmBase}
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
   });
 
   for (const snippet of [
