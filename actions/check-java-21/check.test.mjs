@@ -4234,4 +4234,50 @@ tasks.named('compileReleaseKotlin') { task ->
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('preserves enclosing Android closure receivers inside nested compileOptions blocks', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-android-outer-recv-'));
+    try {
+      const groovyFile = path.join(dir, 'build.gradle');
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+android { androidExt ->
+  compileOptions {
+    androidExt.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
+  }
+}
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android { androidExt ->
+  compileOptions {
+    androidExt.compileOptions.sourceCompatibility = JavaVersion.VERSION_21
+    androidExt.compileOptions.targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`,
+      );
+      const valid = checkGradleFile(groovyFile);
+      assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

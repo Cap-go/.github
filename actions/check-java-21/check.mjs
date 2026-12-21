@@ -1647,9 +1647,12 @@ export function filterCompileOptionsScopedWrites(stripped, masked, writes) {
     if (isAllowedExplicitReceiver(receiver, JAVA_COMPAT_ALLOWED_RECEIVERS)) {
       return true;
     }
-    if (matchingRanges.length > 0 && receiver !== null) {
-      const innermost = matchingRanges[matchingRanges.length - 1];
-      return receiver === innermost.closureParam;
+    const innermostCompileOptions =
+      matchingRanges.length > 0 ? matchingRanges[matchingRanges.length - 1] : null;
+    if (innermostCompileOptions !== null && receiver !== null) {
+      if (receiver === innermostCompileOptions.closureParam) {
+        return true;
+      }
     }
     if (
       receiver !== null &&
@@ -1660,8 +1663,13 @@ export function filterCompileOptionsScopedWrites(stripped, masked, writes) {
       );
       if (matchingAndroid.length > 0) {
         const innermostAndroid = matchingAndroid[matchingAndroid.length - 1];
+        const isShadowedByInnerParam =
+          innermostCompileOptions !== null &&
+          innermostCompileOptions.closureParam !== null &&
+          innermostCompileOptions.closureParam === innermostAndroid.closureParam;
         if (
-          receiver === `${innermostAndroid.closureParam}.compileOptions` ||
+          (!isShadowedByInnerParam &&
+            receiver === `${innermostAndroid.closureParam}.compileOptions`) ||
           receiver === 'this.compileOptions' ||
           receiver === 'delegate.compileOptions'
         ) {
