@@ -3091,6 +3091,22 @@ java {
     assert.equal(result.ok, false);
     assert.match(result.message, /toolchain/i);
   });
+
+  it('passes Java-only Kotlin DSL when kotlin plugin uses parenthesized apply(false)', () => {
+    const gradle = `
+plugins {
+  id("org.jetbrains.kotlin.android").version("2.0.0").apply(false)
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: false });
+    assert.equal(result.ok, true);
+  });
 });
 
 describe('checkGradleFile', () => {

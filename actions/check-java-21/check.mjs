@@ -749,7 +749,7 @@ function gradleStatementText(stripped, statementStart) {
  * @returns {boolean}
  */
 function gradleStatementHasApplyFalse(stripped, statementStart) {
-  return /\bapply\s+false\b/.test(gradleStatementText(stripped, statementStart));
+  return /\bapply(?:\s+false\b|\s*\(\s*false\s*\))/.test(gradleStatementText(stripped, statementStart));
 }
 
 /**
