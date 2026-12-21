@@ -1,26 +1,51 @@
 name: Check Java 21
 description: >
-  Fast static check of the Android Gradle build file (android/build.gradle or .kts):
-  validates declared Java 21 compileOptions, enforces that any explicit Java or Kotlin
-  toolchain declaration targets JDK 21, and validates Kotlin JVM target settings
-  without running Gradle. Intended to run alongside Android Gradle CI jobs, not as a
-  standalone runtime Gradle configuration evaluator.
+  Verifies the resolved Android Gradle configuration uses Java 21
+  (android.compileOptions sourceCompatibility/targetCompatibility, JavaCompile tasks,
+  explicit Java toolchains, and Kotlin jvmTarget when Kotlin is applied) using a
+  lightweight Gradle init script.
 inputs:
+  android-dir:
+    description: >
+      Path to the Android Gradle directory containing gradlew and build.gradle(.kts),
+      relative to the workflow workspace.
+    required: false
+    default: android
   gradle-path:
     description: >
-      Path to the Android build.gradle or build.gradle.kts file, relative to the
-      workflow workspace (the job step working directory). When the repository is
-      checked out into a subdirectory, pass that prefix (for example
-      my-plugin/android/build.gradle) or set the step working-directory to the repo
-      root and keep the default android/build.gradle.
+      Optional path to build.gradle or build.gradle.kts. When provided, its parent
+      directory overrides android-dir.
     required: false
-    default: android/build.gradle
+    default: ''
 runs:
   using: composite
   steps:
-    - name: Validate Java 21 in Android Gradle config
+    - name: Validate Java 21 via Gradle init script
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
-        GRADLE_PATH: ${{ inputs.gradle-path == '' && 'android/build.gradle' || inputs.gradle-path }}
-      run: node "$ACTION_PATH/check.mjs"
+        INPUT_ANDROID_DIR: ${{ inputs.android-dir }}
+        INPUT_GRADLE_PATH: ${{ inputs.gradle-path }}
+      run: |
+        set -euo pipefail
+        INIT_SCRIPT="$(cd "$ACTION_PATH" && pwd)/check-java-21.init.gradle"
+        if [ -n "$INPUT_GRADLE_PATH" ]; then
+          ANDROID_DIR="$(dirname "$INPUT_GRADLE_PATH")"
+        else
+          ANDROID_DIR="${INPUT_ANDROID_DIR:-android}"
+        fi
+        if [ ! -d "$ANDROID_DIR" ]; then
+          echo "Error: Android Gradle directory not found: $ANDROID_DIR" >&2
+          exit 1
+        fi
+        cd "$ANDROID_DIR"
+        if [ -x "./gradlew" ]; then
+          ./gradlew --no-daemon --init-script "$INIT_SCRIPT" :capgoCheckJava21
+        elif [ -f "./gradlew" ]; then
+          bash ./gradlew --no-daemon --init-script "$INIT_SCRIPT" :capgoCheckJava21
+        elif command -v gradle >/dev/null 2>&1; then
+          gradle --no-daemon --init-script "$INIT_SCRIPT" :capgoCheckJava21
+        else
+          echo "Error: neither $ANDROID_DIR/gradlew nor gradle found on PATH" >&2
+          exit 1
+        fi

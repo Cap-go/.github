@@ -1,0 +1,102 @@
+import org.gradle.api.GradleException
+import org.gradle.api.JavaVersion
+import org.gradle.api.tasks.compile.JavaCompile
+
+gradle.rootProject { proj ->
+    proj.tasks.register("capgoCheckJava21") {
+        group = "verification"
+        description = "Verifies Android compileOptions, JavaCompile tasks, toolchains, and Kotlin jvmTarget use Java 21."
+        notCompatibleWithConfigurationCache("Inspects resolved Gradle project extensions and compile tasks.")
+
+        doLast {
+            def errors = []
+
+            def isJava21Version = { value ->
+                if (value == null) {
+                    return false
+                }
+                try {
+                    return JavaVersion.toVersion(value) == JavaVersion.VERSION_21
+                } catch (Exception ignored) {
+                    return false
+                }
+            }
+
+            def androidExt = proj.extensions.findByName("android")
+            if (androidExt == null) {
+                errors << "No Android extension found in ${proj.buildFile}"
+            } else {
+                def compileOptions = androidExt.compileOptions
+                if (compileOptions.sourceCompatibility != JavaVersion.VERSION_21) {
+                    errors << "android.compileOptions.sourceCompatibility is ${compileOptions.sourceCompatibility} (expected VERSION_21)"
+                }
+                if (compileOptions.targetCompatibility != JavaVersion.VERSION_21) {
+                    errors << "android.compileOptions.targetCompatibility is ${compileOptions.targetCompatibility} (expected VERSION_21)"
+                }
+            }
+
+            def javaExt = proj.extensions.findByName("java")
+            if (javaExt != null && javaExt.toolchain?.languageVersion?.isPresent()) {
+                def jdkVersion = javaExt.toolchain.languageVersion.get().asInt()
+                if (jdkVersion != 21) {
+                    errors << "java.toolchain.languageVersion is ${jdkVersion} (expected 21)"
+                }
+            }
+
+            proj.tasks.withType(JavaCompile).each { task ->
+                if (!isJava21Version(task.sourceCompatibility)) {
+                    errors << "${task.path} sourceCompatibility is ${task.sourceCompatibility} (expected 21)"
+                }
+                if (!isJava21Version(task.targetCompatibility)) {
+                    errors << "${task.path} targetCompatibility is ${task.targetCompatibility} (expected 21)"
+                }
+                if (task.options?.release?.isPresent()) {
+                    def releaseVersion = task.options.release.get()
+                    if (releaseVersion != 21) {
+                        errors << "${task.path} options.release is ${releaseVersion} (expected 21)"
+                    }
+                }
+                if (task.javaCompiler?.isPresent()) {
+                    def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
+                    if (compilerVersion != 21) {
+                        errors << "${task.path} javaCompiler languageVersion is ${compilerVersion} (expected 21)"
+                    }
+                }
+            }
+
+            def hasKotlin = proj.plugins.hasPlugin("org.jetbrains.kotlin.android") ||
+                proj.plugins.hasPlugin("kotlin-android") ||
+                proj.extensions.findByName("kotlin") != null
+            def kotlinTasks = proj.tasks.findAll { task ->
+                def name = task.class.name
+                name.contains("KotlinCompile") || name.contains("KotlinJvmCompile")
+            }
+
+            if (hasKotlin && kotlinTasks.isEmpty()) {
+                errors << "Kotlin is configured in ${proj.buildFile} but no Kotlin compile tasks were found to verify jvmTarget 21"
+            }
+
+            kotlinTasks.each { task ->
+                def target = null
+                if (task.hasProperty("compilerOptions") &&
+                    task.compilerOptions != null &&
+                    task.compilerOptions.hasProperty("jvmTarget") &&
+                    task.compilerOptions.jvmTarget?.isPresent()) {
+                    target = task.compilerOptions.jvmTarget.get().target
+                } else if (task.hasProperty("kotlinOptions") &&
+                    task.kotlinOptions != null &&
+                    task.kotlinOptions.hasProperty("jvmTarget")) {
+                    target = task.kotlinOptions.jvmTarget?.toString()
+                }
+                if (target != "21") {
+                    errors << "${task.path} Kotlin jvmTarget is ${target} (expected 21)"
+                }
+            }
+
+            if (!errors.isEmpty()) {
+                throw new GradleException("Java 21 check failed for ${proj.buildFile}:\n  - " + errors.join("\n  - "))
+            }
+            println("Java 21 check passed for ${proj.buildFile}")
+        }
+    }
+}
