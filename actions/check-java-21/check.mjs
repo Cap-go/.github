@@ -1316,7 +1316,11 @@ const JVM_TOOLCHAIN_DECLARATION_ALLOWED_RECEIVERS = new Set([
 
 const JAVA_TOOLCHAIN_PROPERTY_CHAIN_RECEIVERS = new Set(['java.toolchain', 'project.java.toolchain']);
 
+const JAVA_TOOLCHAIN_BLOCK_RECEIVERS = new Set(['java', 'project.java']);
+
 const JAVA_EXTENSION_BLOCK_ALLOWED_RECEIVERS = new Set(['project']);
+
+const JAVA_BLOCK_TOOLCHAIN_PROPERTY_CHAIN_RECEIVER = 'toolchain';
 
 /**
  * @param {string | null} receiver
@@ -1569,6 +1573,107 @@ export function collectJavaToolchainPropertyChainDeclarations(stripped, masked) 
  * @param {string} masked
  * @returns {{ index: number, kind: 'block', body: string }[]}
  */
+export function collectQualifiedJavaToolchainBlockDeclarations(stripped, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
+  /** @type {{ index: number, kind: 'block', body: string }[]} */
+  const declarations = [];
+
+  for (const match of scan.matchAll(/\btoolchain\s*\{/g)) {
+    const blockStart = match.index;
+    if (extRanges.some((range) => blockStart >= range.start && blockStart < range.end)) {
+      continue;
+    }
+    const afterToolchain = stripped.slice(blockStart);
+    if (!/^toolchain\s*\{/.test(afterToolchain)) {
+      continue;
+    }
+    const receiver = explicitReceiverChainBefore(stripped, blockStart);
+    if (receiver === null || !JAVA_TOOLCHAIN_BLOCK_RECEIVERS.has(receiver)) {
+      continue;
+    }
+    const openBraceIndex = blockStart + match[0].length - 1;
+    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
+    if (body !== null) {
+      declarations.push({ index: blockStart, kind: 'block', body });
+    }
+  }
+
+  return declarations;
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {{ index: number, kind: 'chain', body: string }[]}
+ */
+export function collectJavaBlockToolchainPropertyChainDeclarations(stripped, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
+  /** @type {{ index: number, kind: 'chain', body: string }[]} */
+  const declarations = [];
+
+  for (const javaMatch of scan.matchAll(/\bjava\s*\{/g)) {
+    const javaBlockStart = javaMatch.index;
+    if (!isAllowedJavaExtensionBlockStart(stripped, javaMatch.index)) {
+      continue;
+    }
+    if (extRanges.some((range) => javaBlockStart >= range.start && javaBlockStart < range.end)) {
+      continue;
+    }
+    const javaOpenBrace = javaMatch.index + javaMatch[0].length - 1;
+    const javaBody = extractBalancedBraceContent(stripped, javaOpenBrace, scan);
+    if (javaBody === null) {
+      continue;
+    }
+    const javaBodyStart = javaOpenBrace + 1;
+    const javaBodyMasked = maskStringLiterals(javaBody);
+    const nestedExtRanges = collectBlockBodyRanges(javaBody, javaBodyMasked, /\bext\s*\{/g);
+    const writes = [
+      ...collectIdentifierAssignmentWrites(javaBody, 'languageVersion', javaBodyMasked),
+      ...collectPropertySetWrites(javaBody, 'languageVersion', javaBodyMasked),
+      ...collectPropertyMethodCallWrites(javaBody, 'languageVersion', javaBodyMasked),
+      ...collectJavaBeanSetterWrites(javaBody, 'setLanguageVersion', javaBodyMasked),
+    ];
+
+    for (const write of writes) {
+      if (indexInsideRanges(write.index, nestedExtRanges)) {
+        continue;
+      }
+      const receiver = explicitReceiverChainBefore(javaBody, write.index);
+      if (receiver !== JAVA_BLOCK_TOOLCHAIN_PROPERTY_CHAIN_RECEIVER) {
+        continue;
+      }
+      declarations.push({
+        index: javaBodyStart + write.index,
+        kind: 'chain',
+        body: write.expression,
+      });
+    }
+  }
+
+  return declarations;
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {({ index: number, kind: 'block', body: string } | { index: number, kind: 'chain', body: string })[]}
+ */
+export function collectAllJavaToolchainDeclarations(stripped, masked) {
+  return [
+    ...collectJavaExtensionToolchainDeclarations(stripped, masked),
+    ...collectQualifiedJavaToolchainBlockDeclarations(stripped, masked),
+    ...collectJavaToolchainPropertyChainDeclarations(stripped, masked),
+    ...collectJavaBlockToolchainPropertyChainDeclarations(stripped, masked),
+  ];
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {{ index: number, kind: 'block', body: string }[]}
+ */
 export function collectJavaExtensionToolchainDeclarations(stripped, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
   const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
@@ -1612,11 +1717,7 @@ export function isJvmToolchainInKotlinScope(stripped, masked, index) {
     return false;
   }
 
-  const javaToolchainDeclarations = [
-    ...collectJavaExtensionToolchainDeclarations(stripped, masked),
-    ...collectJavaToolchainPropertyChainDeclarations(stripped, masked),
-  ];
-  if (javaToolchainDeclarations.some((declaration) => declaration.index === index)) {
+  if (collectAllJavaToolchainDeclarations(stripped, masked).some((declaration) => declaration.index === index)) {
     return true;
   }
 
@@ -1868,8 +1969,7 @@ export function collectJvmToolchainDeclarations(stripped, masked) {
     }
   }
 
-  declarations.push(...collectJavaExtensionToolchainDeclarations(stripped, scan));
-  declarations.push(...collectJavaToolchainPropertyChainDeclarations(stripped, scan));
+  declarations.push(...collectAllJavaToolchainDeclarations(stripped, scan));
 
   const scoped = declarations.filter((declaration) =>
     isJvmToolchainInKotlinScope(stripped, scan, declaration.index),

@@ -1831,6 +1831,74 @@ wrong.java.toolchain.languageVersion = JavaLanguageVersion.of(21)
     assert.match(result.message, /jvmTarget|Kotlin/i);
   });
 
+  it('fails Kotlin on java block toolchain.languageVersion property chain with Java 17', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain.languageVersion.set(JavaLanguageVersion.of(17))
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /java toolchain|jvmToolchain/i);
+  });
+
+  it('passes Kotlin when java.toolchain block sets languageVersion 21', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+java.toolchain {
+  languageVersion = JavaLanguageVersion.of(21)
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes Kotlin when project.java.toolchain block sets languageVersion 21', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+project.java.toolchain {
+  languageVersion = JavaLanguageVersion.of(21)
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('ignores wrong.java.toolchain block for Kotlin toolchain', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+wrong.java.toolchain {
+  languageVersion = JavaLanguageVersion.of(21)
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
   it('ignores wrong.java extension toolchain block', () => {
     const content = `
 plugins { id 'kotlin-android' }
