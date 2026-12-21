@@ -1606,14 +1606,16 @@ export function collectExcludedKotlinSpoofBlockRanges(stripped, masked) {
 /**
  * @param {string} stripped
  * @param {number} afterTypeTokenIndex index after KotlinCompile type paren or generic close
+ * @param {string} scan
+ * @param {boolean} allowCallParens
  * @returns {number}
  */
-function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex) {
+function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex, scan, allowCallParens) {
   let pos = skipHorizontalWhitespace(stripped, afterTypeTokenIndex);
-  if (stripped[pos] === '(') {
-    const emptyCall = stripped.slice(pos).match(/^\(\s*\)/);
-    if (emptyCall) {
-      pos += emptyCall[0].length;
+  if (allowCallParens && stripped[pos] === '(') {
+    const callArgs = extractBalancedParenContent(stripped, pos, scan);
+    if (callArgs !== null) {
+      pos += callArgs.length + 2;
       pos = skipHorizontalWhitespace(stripped, pos);
     }
   }
@@ -1640,14 +1642,18 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
   /** @type {{ start: number, end: number, closureParam: string }[]} */
   const ranges = [];
 
-  for (const match of scan.matchAll(/\btasks\.withType\s*\(/g)) {
+  for (const match of scan.matchAll(/\btasks\.(?:withType|named)\s*\(/g)) {
     const openParenIndex = match.index + match[0].length - 1;
     const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
-    if (inner === null || !/Kotlin(?:Jvm)?Compile/.test(inner)) {
+    if (inner === null) {
+      continue;
+    }
+    const innerScan = scan.slice(openParenIndex + 1, openParenIndex + 1 + inner.length);
+    if (!/\bKotlin(?:Jvm)?Compile\b/.test(innerScan)) {
       continue;
     }
     const afterParen = openParenIndex + inner.length + 2;
-    const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, afterParen);
+    const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, afterParen, scan, false);
     if (openBraceIndex === -1) {
       continue;
     }
@@ -1662,16 +1668,16 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     }
   }
 
-  for (const match of scan.matchAll(/\btasks\.withType\s*</g)) {
+  for (const match of scan.matchAll(/\btasks\.(?:withType|named)\s*</g)) {
     const closeAngle = stripped.indexOf('>', match.index);
     if (closeAngle === -1) {
       continue;
     }
-    const typeArg = stripped.slice(match.index, closeAngle + 1);
-    if (!/Kotlin(?:Jvm)?Compile/.test(typeArg)) {
+    const typeArg = scan.slice(match.index, closeAngle + 1);
+    if (!/\bKotlin(?:Jvm)?Compile\b/.test(typeArg)) {
       continue;
     }
-    const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, closeAngle + 1);
+    const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, closeAngle + 1, scan, true);
     if (openBraceIndex === -1) {
       continue;
     }

@@ -2543,6 +2543,70 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile).configureEach
     assert.equal(result.ok, false);
     assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
   });
+
+  it('fails when Groovy typed tasks.named KotlinCompile closure sets jvmTarget to 17', () => {
+    const gradle = `
+apply plugin: 'kotlin-android'
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.named('compileDebugKotlin', org.jetbrains.kotlin.gradle.tasks.KotlinCompile) { task ->
+  task.kotlinOptions.jvmTarget = '17'
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+  });
+
+  it('fails when Kotlin DSL tasks.named<KotlinCompile> sets jvmTarget to 17', () => {
+    const gradle = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.named<KotlinCompile>("compileDebugKotlin") {
+  kotlinOptions.jvmTarget = "17"
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+  });
+
+  it('fails when tasks.named<KotlinJvmCompile>(...).configure sets jvmTarget to JVM_17', () => {
+    const gradle = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.named<KotlinJvmCompile>("compileReleaseKotlin").configure { task: KotlinJvmCompile ->
+  task.compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+  });
 });
 
 describe('checkGradleFile', () => {
