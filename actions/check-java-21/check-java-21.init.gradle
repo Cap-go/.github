@@ -61,6 +61,22 @@ gradle.rootProject { rootProj ->
                     }
                 }
 
+                def kotlinExt = proj.extensions.findByName("kotlin")
+                if (kotlinExt != null) {
+                    def kotlinToolchainSpec = null
+                    if (kotlinExt.hasProperty("toolchain") && kotlinExt.toolchain != null) {
+                        kotlinToolchainSpec = kotlinExt.toolchain
+                    } else if (kotlinExt.hasProperty("javaToolchainSpec") && kotlinExt.javaToolchainSpec != null) {
+                        kotlinToolchainSpec = kotlinExt.javaToolchainSpec
+                    }
+                    if (kotlinToolchainSpec != null && kotlinToolchainSpec.hasProperty("languageVersion") && kotlinToolchainSpec.languageVersion?.isPresent()) {
+                        def kotlinJdkVersion = kotlinToolchainSpec.languageVersion.get().asInt()
+                        if (kotlinJdkVersion != 21) {
+                            errors << "${prefix}: kotlin jvmToolchain languageVersion is ${kotlinJdkVersion} (expected 21)"
+                        }
+                    }
+                }
+
                 proj.tasks.withType(JavaCompile).each { task ->
                     if (!isJava21Version(task.sourceCompatibility)) {
                         errors << "${task.path}: sourceCompatibility is ${task.sourceCompatibility} (expected 21)"

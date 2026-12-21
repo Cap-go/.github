@@ -60,11 +60,11 @@ runs:
         fi
         cd "$GRADLE_ROOT"
         if [ -x "./gradlew" ]; then
-          ./gradlew --no-daemon --init-script "$INIT_SCRIPT" "${EXTRA_ARGS[@]}" :capgoCheckJava21
+          ./gradlew --no-daemon --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21
         elif [ -f "./gradlew" ]; then
-          bash ./gradlew --no-daemon --init-script "$INIT_SCRIPT" "${EXTRA_ARGS[@]}" :capgoCheckJava21
+          bash ./gradlew --no-daemon --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21
         elif command -v gradle >/dev/null 2>&1; then
-          gradle --no-daemon --init-script "$INIT_SCRIPT" "${EXTRA_ARGS[@]}" :capgoCheckJava21
+          gradle --no-daemon --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21
         else
           echo "Error: neither $GRADLE_ROOT/gradlew nor gradle found on PATH" >&2
           exit 1
