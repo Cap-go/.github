@@ -2541,7 +2541,29 @@ export function collectJvmTargetWrites(stripped, masked) {
     masked,
     collectPropertyConventionWrites(stripped, 'jvmTarget', masked),
   );
-  const scoped = selectEffectivePropertyWrites(explicitScoped, conventionScoped);
+  const blockRanges = collectKotlinConfigBlockRanges(stripped, masked);
+  const scopeKeyForWrite = (write) => {
+    const receiver = explicitReceiverChainBefore(stripped, write.index) ?? '';
+    let innermost = null;
+    for (const range of blockRanges) {
+      if (write.index >= range.start && write.index < range.end) {
+        if (
+          innermost === null ||
+          range.end - range.start < innermost.end - innermost.start
+        ) {
+          innermost = range;
+        }
+      }
+    }
+    return innermost !== null
+      ? `block:${innermost.start}:${innermost.end}|${receiver}`
+      : `receiver:${receiver}`;
+  };
+  const explicitScopeKeys = new Set(explicitScoped.map(scopeKeyForWrite));
+  const effectiveConventions = conventionScoped.filter(
+    (write) => !explicitScopeKeys.has(scopeKeyForWrite(write)),
+  );
+  const scoped = [...explicitScoped, ...effectiveConventions];
   scoped.sort((left, right) => left.index - right.index);
   return scoped;
 }

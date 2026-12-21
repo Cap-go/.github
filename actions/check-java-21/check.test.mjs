@@ -2798,6 +2798,33 @@ kotlin {
     const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
     assert.equal(result.ok, true);
   });
+
+  it('fails when one Kotlin compile task sets JVM_21 explicitly while another task sets JVM_17 via convention', () => {
+    const gradle = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+tasks.named<KotlinJvmCompile>("compileDebugKotlin") {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+tasks.named<KotlinJvmCompile>("compileReleaseKotlin") {
+  compilerOptions {
+    jvmTarget.convention(JvmTarget.JVM_17)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
+  });
 });
 
 describe('checkGradleFile', () => {
