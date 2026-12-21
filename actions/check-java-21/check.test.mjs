@@ -3695,4 +3695,56 @@ tasks.register<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("extraKotlin") {
     assert.equal(checkGradleFile(file).ok, false);
     fs.rmSync(dir, { recursive: true });
   });
+
+  it('allows named task convention superseded by collection-wide withType explicit target', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-'));
+    const file = path.join(dir, 'build.gradle.kts');
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileDebugKotlin") {
+  compilerOptions {
+    jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+  }
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+  compilerOptions {
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+  }
+}
+`;
+    fs.writeFileSync(file, content);
+    assert.equal(checkGradleFile(file).ok, true);
+    fs.rmSync(dir, { recursive: true });
+  });
+
+  it('rejects collection-wide withType convention when only one named task has explicit target', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-'));
+    const file = path.join(dir, 'build.gradle.kts');
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+  compilerOptions {
+    jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+  }
+}
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileDebugKotlin") {
+  compilerOptions {
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+  }
+}
+`;
+    fs.writeFileSync(file, content);
+    assert.equal(checkGradleFile(file).ok, false);
+    fs.rmSync(dir, { recursive: true });
+  });
 });

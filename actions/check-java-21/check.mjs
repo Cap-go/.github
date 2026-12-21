@@ -1876,11 +1876,13 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (body !== null) {
       const bodyEnd = bodyStart + body.length;
       const chainHeader = stripped.slice(match.index, openBraceIndex);
+      const taskTypeMatch = chainHeader.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
       ranges.push({
         start: bodyStart,
         end: bodyEnd,
         closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
         taskScopeKey: buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd),
+        taskType: taskTypeMatch ? taskTypeMatch[1] : null,
       });
     }
   }
@@ -1906,11 +1908,13 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (body !== null) {
       const bodyEnd = bodyStart + body.length;
       const chainHeader = stripped.slice(match.index, openBraceIndex);
+      const taskTypeMatch = chainHeader.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
       ranges.push({
         start: bodyStart,
         end: bodyEnd,
         closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
         taskScopeKey: buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd),
+        taskType: taskTypeMatch ? taskTypeMatch[1] : null,
       });
     }
   }
@@ -2885,21 +2889,22 @@ export function collectJvmTargetWrites(stripped, masked) {
 
     for (const range of enclosing) {
       if (range.taskScopeKey) {
-        return range.taskScopeKey;
+        return { key: range.taskScopeKey, taskType: range.taskType ?? null };
       }
       const header = blockHeaderBefore(range.start);
+      const headerTypeMatch = header.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
+      const headerTaskType = headerTypeMatch ? headerTypeMatch[1] : null;
       const namedTask = header.match(/\btasks\s*\??\.\s*(?:named|register|create)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/);
       if (namedTask) {
-        return `task:named:${namedTask[2]}`;
+        return { key: `task:named:${namedTask[2]}`, taskType: headerTaskType };
       }
       if (/\btasks\s*\??\.\s*withType\b/.test(header) && !/\.\s*matching\b/.test(header)) {
-        const typeMatch = header.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
-        if (typeMatch) {
-          return `task:withType:${typeMatch[1]}`;
+        if (headerTaskType) {
+          return { key: `task:withType:${headerTaskType}`, taskType: headerTaskType };
         }
       }
       if (/\btasks\s*\??\.\s*(?:withType|matching|configureEach|all)\b/.test(header)) {
-        return `task:block:${range.start}:${range.end}`;
+        return { key: `task:block:${range.start}:${range.end}`, taskType: headerTaskType };
       }
     }
 
@@ -2908,23 +2913,32 @@ export function collectJvmTargetWrites(stripped, masked) {
       normReceiver === 'kotlinOptions' ||
       enclosing.some((r) => /\bkotlinOptions(?:\s*\(\s*\)|\s*\()?\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
     ) {
-      return 'ext:android.kotlinOptions';
+      return { key: 'ext:android.kotlinOptions', taskType: null };
     }
     if (
       normReceiver === 'kotlin.compilerOptions' ||
       normReceiver === 'compilerOptions' ||
       enclosing.some((r) => /\bcompilerOptions(?:\s*\(\s*\)|\s*\()?\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
     ) {
-      return 'ext:kotlin.compilerOptions';
+      return { key: 'ext:kotlin.compilerOptions', taskType: null };
     }
-    return enclosing.length > 0
-      ? `block:${enclosing.at(-1).start}:${enclosing.at(-1).end}`
-      : `receiver:${normReceiver}`;
+    return {
+      key: enclosing.length > 0
+        ? `block:${enclosing.at(-1).start}:${enclosing.at(-1).end}`
+        : `receiver:${normReceiver}`,
+      taskType: null,
+    };
   };
-  const explicitScopeKeys = new Set(explicitScoped.map(scopeKeyForWrite));
-  const effectiveConventions = conventionScoped.filter(
-    (write) => !explicitScopeKeys.has(scopeKeyForWrite(write)),
-  );
+  const explicitScopeKeys = new Set(explicitScoped.map((write) => scopeKeyForWrite(write).key));
+  const isCoveredByExplicitWithType = (taskType) =>
+    Boolean(taskType) && explicitScopeKeys.has(`task:withType:${taskType}`);
+  const effectiveConventions = conventionScoped.filter((write) => {
+    const info = scopeKeyForWrite(write);
+    if (explicitScopeKeys.has(info.key)) {
+      return false;
+    }
+    return !isCoveredByExplicitWithType(info.taskType);
+  });
   const scoped = [...explicitScoped, ...effectiveConventions];
   scoped.sort((left, right) => left.index - right.index);
   return scoped;
