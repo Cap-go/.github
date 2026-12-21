@@ -3049,6 +3049,48 @@ tasks.named<KotlinCompile>("compileReleaseKotlin"){compilerOptions{jvmTarget.con
     assert.equal(result.ok, false);
     assert.match(result.message, /jvmTarget/i);
   });
+
+  it('passes when java toolchain languageVersion 21 and vendor are configured in separate blocks', () => {
+    const gradle = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.set(JavaLanguageVersion.of(21))
+  }
+}
+java {
+  toolchain {
+    vendor.set(JvmVendorSpec.ADOPTIUM)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: false });
+    assert.equal(result.ok, true);
+  });
+
+  it('still fails when a java toolchain block only configures vendor with no languageVersion anywhere', () => {
+    const gradle = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    vendor.set(JvmVendorSpec.ADOPTIUM)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: false });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /toolchain/i);
+  });
 });
 
 describe('checkGradleFile', () => {

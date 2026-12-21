@@ -2503,13 +2503,18 @@ export function collectJvmToolchainDeclarations(stripped, masked, maskOptions = 
     }
     const blockMasked = maskStringLiterals(decl.body, maskOptions);
     const writes = collectLanguageVersionWrites(decl.body, blockMasked);
-    if (writes.length > 0 && writes.every((write) => write.isConvention === true)) {
+    if (writes.length === 0) {
+      return { ...decl, missingLanguageVersion: true };
+    }
+    if (writes.every((write) => write.isConvention === true)) {
       return { ...decl, isConvention: true };
     }
     return decl;
   });
-  const explicitScoped = tagged.filter((decl) => !decl.isConvention);
-  const effective = explicitScoped.length > 0 ? explicitScoped : tagged;
+  const withLanguageVersion = tagged.filter((decl) => !decl.missingLanguageVersion);
+  const candidateDecls = withLanguageVersion.length > 0 ? withLanguageVersion : tagged;
+  const explicitScoped = candidateDecls.filter((decl) => !decl.isConvention);
+  const effective = explicitScoped.length > 0 ? explicitScoped : candidateDecls;
   effective.sort((left, right) => left.index - right.index);
   return effective;
 }
