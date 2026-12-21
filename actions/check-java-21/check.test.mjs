@@ -3574,6 +3574,42 @@ tasks.withType<KotlinCompile>().matching { it.name.contains("Release") }.configu
       false,
     );
   });
+
+  it('preserves task scopes inside TaskContainer tasks { ... } configuration blocks', () => {
+    const ktsTasksBlock = `${JAVA_21_COMPILE}
+tasks {
+  named<KotlinCompile>("compileDebugKotlin") {
+    compilerOptions {
+      jvmTarget.set(JvmTarget.JVM_21)
+    }
+  }
+  named<KotlinCompile>("compileReleaseKotlin") {
+    compilerOptions {
+      jvmTarget.convention(JvmTarget.JVM_17)
+    }
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(ktsTasksBlock, 'android/build.gradle.kts', { hasKotlinSources: true }).ok,
+      false,
+    );
+
+    const groovyTasksBlockParam = `${JAVA_21_COMPILE}
+kotlin {
+  jvmToolchain(21)
+}
+tasks { t ->
+  t.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach { task ->
+    task.kotlinOptions.jvmTarget = '17'
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(groovyTasksBlockParam, 'android/build.gradle', { hasKotlinSources: true }).ok,
+      false,
+    );
+  });
 });
 
 describe('checkGradleFile', () => {

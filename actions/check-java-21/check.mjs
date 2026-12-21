@@ -1803,14 +1803,37 @@ function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex, sca
  * @param {string} masked
  * @returns {{ start: number, end: number, closureParam: string }[]}
  */
+function isAllowedTasksConfigurationBlockStart(stripped, index) {
+  const receiver = explicitReceiverChainBefore(stripped, index);
+  return receiver === null || receiver === PROJECT_QUALIFIED_CONFIGURATION_RECEIVER;
+}
+
+function isAllowedTaskSelectionReceiver(stripped, index, taskContainerRanges) {
+  const receiver = explicitReceiverChainBefore(stripped, index);
+  if (receiver === 'tasks' || receiver === 'project.tasks') {
+    return true;
+  }
+  const matchingContainers = taskContainerRanges.filter(
+    (range) => index >= range.start && index < range.end,
+  );
+  if (matchingContainers.length === 0) {
+    return false;
+  }
+  if (receiver === null || receiver === 'this' || receiver === 'delegate') {
+    return true;
+  }
+  const innermost = matchingContainers[matchingContainers.length - 1];
+  return receiver === innermost.closureParam;
+}
+
 function buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd) {
   const namedTask = chainHeader.match(
-    /\btasks\s*\??\.\s*(?:named|register)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/,
+    /(?:\btasks\s*\??\.\s*)?\b(?:named|register)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/,
   );
   if (namedTask) {
     return `task:named:${namedTask[2]}`;
   }
-  if (/\btasks\s*\??\.\s*withType\b/.test(chainHeader) && !/\.\s*matching\b/.test(chainHeader)) {
+  if (/(?:\btasks\s*\??\.\s*)?\bwithType\b/.test(chainHeader) && !/\.\s*matching\b/.test(chainHeader)) {
     const typeMatch = chainHeader.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
     if (typeMatch) {
       return `task:withType:${typeMatch[1]}`;
@@ -1821,10 +1844,19 @@ function buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd) {
 
 export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
+  const taskContainerRanges = collectFilteredBlockBodyRanges(
+    stripped,
+    masked,
+    /\btasks(?:\s*\(\s*\)|\s*\()?\s*\{/g,
+    isAllowedTasksConfigurationBlockStart,
+  );
   /** @type {{ start: number, end: number, closureParam: string, taskScopeKey: string }[]} */
   const ranges = [];
 
-  for (const match of scan.matchAll(/\btasks\s*\??\.\s*(?:withType|named)\s*\(/g)) {
+  for (const match of scan.matchAll(/\b(?:withType|named)\s*\(/g)) {
+    if (!isAllowedTaskSelectionReceiver(stripped, match.index, taskContainerRanges)) {
+      continue;
+    }
     const openParenIndex = match.index + match[0].length - 1;
     const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (inner === null) {
@@ -1853,7 +1885,10 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     }
   }
 
-  for (const match of scan.matchAll(/\btasks\s*\??\.\s*(?:withType|named)\s*</g)) {
+  for (const match of scan.matchAll(/\b(?:withType|named)\s*</g)) {
+    if (!isAllowedTaskSelectionReceiver(stripped, match.index, taskContainerRanges)) {
+      continue;
+    }
     const closeAngle = stripped.indexOf('>', match.index);
     if (closeAngle === -1) {
       continue;
