@@ -201,7 +201,7 @@ export function extractAssignmentRhs(stripped, rhsStart) {
  */
 export function maskStringLiterals(stripped) {
   /** @type {string[]} */
-  const out = [...stripped];
+  const out = stripped.split('');
   const len = stripped.length;
   let i = 0;
 

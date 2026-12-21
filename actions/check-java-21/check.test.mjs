@@ -161,6 +161,28 @@ assert jvmTarget == "21"
 });
 
 describe('string literals do not masquerade as configuration writes', () => {
+  it('passes compliant Java 21 and Kotlin build after emoji println and comment', () => {
+    const content = `
+println '🚀 Building Android'
+// ship 🛠️✨
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
   it('passes compliant Java 21 build with println mentioning sourceCompatibility', () => {
     const content = `
 android {
