@@ -92,9 +92,13 @@ gradle.rootProject { rootProj ->
                         }
                     }
                     if (task.javaCompiler?.isPresent()) {
-                        def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
-                        if (compilerVersion != 21 && (compilerVersion < 21 || compilerVersion != runnerMajor)) {
-                            errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} (expected 21)"
+                        try {
+                            def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
+                            if (compilerVersion != 21 && (compilerVersion < 21 || compilerVersion != runnerMajor)) {
+                                errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} (expected 21)"
+                            }
+                        } catch (Exception e) {
+                            errors << "${task.path}: javaCompiler could not be resolved (${e.class.simpleName}: ${e.message})"
                         }
                     }
                 }
