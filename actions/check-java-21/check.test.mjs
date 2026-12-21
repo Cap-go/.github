@@ -2562,6 +2562,7 @@ tasks.named('compileDebugKotlin', org.jetbrains.kotlin.gradle.tasks.KotlinCompil
 `;
     const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
     assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
   });
 
   it('fails when Kotlin DSL tasks.named<KotlinCompile> sets jvmTarget to 17', () => {
@@ -2584,6 +2585,7 @@ tasks.named<KotlinCompile>("compileDebugKotlin") {
 `;
     const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
     assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
   });
 
   it('fails when tasks.named<KotlinJvmCompile>(...).configure sets jvmTarget to JVM_17', () => {
