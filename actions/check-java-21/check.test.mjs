@@ -2724,6 +2724,80 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).all {
     assert.equal(result.ok, false);
     assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
   });
+
+  it('fails when java.toolchain.languageVersion.convention sets 17 without an explicit value', () => {
+    const gradle = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java.toolchain.languageVersion.convention(JavaLanguageVersion.of(17))
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle');
+    assert.equal(result.ok, false);
+  });
+
+  it('passes when an explicit Java 21 toolchain value overrides a conflicting convention', () => {
+    const gradle = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java.toolchain.languageVersion.convention(JavaLanguageVersion.of(17))
+java.toolchain.languageVersion.set(JavaLanguageVersion.of(21))
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle');
+    assert.equal(result.ok, true);
+  });
+
+  it('fails when compilerOptions jvmTarget.convention sets JVM_17 without an explicit value', () => {
+    const gradle = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+  compilerOptions {
+    jvmTarget.convention(JvmTarget.JVM_17)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
+  });
+
+  it('passes when explicit jvmTarget.set(JVM_21) overrides jvmTarget.convention(JVM_17)', () => {
+    const gradle = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.convention(JvmTarget.JVM_17)
+    jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
+    assert.equal(result.ok, true);
+  });
 });
 
 describe('checkGradleFile', () => {

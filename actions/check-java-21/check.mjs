@@ -994,6 +994,46 @@ export function collectPropertyProviderWrites(stripped, propertyName, masked) {
 }
 
 /**
+ * Gradle Property fallback defaults via .convention(...).
+ * @param {string} stripped
+ * @param {string} propertyName
+ * @param {string} [masked]
+ * @returns {{ index: number, expression: string, isConvention: true }[]}
+ */
+export function collectPropertyConventionWrites(stripped, propertyName, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  const writes = [];
+  const marker = new RegExp(
+    String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*convention\s*\(`,
+    'g',
+  );
+  for (const match of scan.matchAll(marker)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
+    if (inner !== null) {
+      writes.push({
+        index: match.index,
+        expression: normalizeExpression(inner),
+        isConvention: true,
+      });
+    }
+  }
+  writes.sort((left, right) => left.index - right.index);
+  return writes;
+}
+
+/**
+ * Keep explicit property writes when present; otherwise validate fallback conventions.
+ * @template {{ index: number }} T
+ * @param {T[]} explicitWrites
+ * @param {T[]} conventionWrites
+ * @returns {T[]}
+ */
+function selectEffectivePropertyWrites(explicitWrites, conventionWrites) {
+  return explicitWrites.length > 0 ? explicitWrites : conventionWrites;
+}
+
+/**
  * @param {string} stripped
  * @param {string} propertyName
  * @returns {{ index: number, expression: string }[]}
@@ -1810,29 +1850,32 @@ export function isAllowedJavaExtensionBlockStart(stripped, javaKeywordIndex) {
 export function collectJavaToolchainPropertyChainDeclarations(stripped, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
   const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
-  const writes = [
+  const filterChainWrite = (write) => {
+    if (indexInsideRanges(write.index, extRanges)) {
+      return false;
+    }
+    const receiver = explicitReceiverChainBefore(stripped, write.index);
+    if (receiver === null) {
+      return false;
+    }
+    return JAVA_TOOLCHAIN_PROPERTY_CHAIN_RECEIVERS.has(receiver);
+  };
+  const explicitWrites = [
     ...collectIdentifierAssignmentWrites(stripped, 'languageVersion', scan),
     ...collectPropertyProviderWrites(stripped, 'languageVersion', scan),
     ...collectPropertyMethodCallWrites(stripped, 'languageVersion', scan),
     ...collectJavaBeanSetterWrites(stripped, 'setLanguageVersion', scan),
-  ];
+  ].filter(filterChainWrite);
+  const conventionWrites = collectPropertyConventionWrites(stripped, 'languageVersion', scan).filter(
+    filterChainWrite,
+  );
 
-  return writes
-    .filter((write) => {
-      if (indexInsideRanges(write.index, extRanges)) {
-        return false;
-      }
-      const receiver = explicitReceiverChainBefore(stripped, write.index);
-      if (receiver === null) {
-        return false;
-      }
-      return JAVA_TOOLCHAIN_PROPERTY_CHAIN_RECEIVERS.has(receiver);
-    })
-    .map((write) => ({
-      index: write.index,
-      kind: 'chain',
-      body: write.expression,
-    }));
+  return selectEffectivePropertyWrites(explicitWrites, conventionWrites).map((write) => ({
+    index: write.index,
+    kind: 'chain',
+    body: write.expression,
+    ...(write.isConvention ? { isConvention: true } : {}),
+  }));
 }
 
 /**
@@ -1900,25 +1943,31 @@ export function collectJavaBlockToolchainPropertyChainDeclarations(
     const javaBodyStart = javaOpenBrace + 1;
     const javaBodyMasked = maskStringLiterals(javaBody, maskOptions);
     const nestedExtRanges = collectBlockBodyRanges(javaBody, javaBodyMasked, /\bext\s*\{/g);
-    const writes = [
+    const filterBlockChainWrite = (write) => {
+      if (indexInsideRanges(write.index, nestedExtRanges)) {
+        return false;
+      }
+      const receiver = explicitReceiverChainBefore(javaBody, write.index);
+      return receiver === JAVA_BLOCK_TOOLCHAIN_PROPERTY_CHAIN_RECEIVER;
+    };
+    const explicitWrites = [
       ...collectIdentifierAssignmentWrites(javaBody, 'languageVersion', javaBodyMasked),
       ...collectPropertyProviderWrites(javaBody, 'languageVersion', javaBodyMasked),
       ...collectPropertyMethodCallWrites(javaBody, 'languageVersion', javaBodyMasked),
       ...collectJavaBeanSetterWrites(javaBody, 'setLanguageVersion', javaBodyMasked),
-    ];
+    ].filter(filterBlockChainWrite);
+    const conventionWrites = collectPropertyConventionWrites(
+      javaBody,
+      'languageVersion',
+      javaBodyMasked,
+    ).filter(filterBlockChainWrite);
 
-    for (const write of writes) {
-      if (indexInsideRanges(write.index, nestedExtRanges)) {
-        continue;
-      }
-      const receiver = explicitReceiverChainBefore(javaBody, write.index);
-      if (receiver !== JAVA_BLOCK_TOOLCHAIN_PROPERTY_CHAIN_RECEIVER) {
-        continue;
-      }
+    for (const write of selectEffectivePropertyWrites(explicitWrites, conventionWrites)) {
       declarations.push({
         index: javaBodyStart + write.index,
         kind: 'chain',
         body: write.expression,
+        ...(write.isConvention ? { isConvention: true } : {}),
       });
     }
   }
@@ -1936,12 +1985,14 @@ export function collectAllJavaToolchainDeclarations(
   masked,
   maskOptions = { groovySlashyStrings: true },
 ) {
-  return [
+  const combined = [
     ...collectJavaExtensionToolchainDeclarations(stripped, masked, maskOptions),
     ...collectQualifiedJavaToolchainBlockDeclarations(stripped, masked),
     ...collectJavaToolchainPropertyChainDeclarations(stripped, masked),
     ...collectJavaBlockToolchainPropertyChainDeclarations(stripped, masked, maskOptions),
   ];
+  const explicitCombined = combined.filter((decl) => !decl.isConvention);
+  return explicitCombined.length > 0 ? explicitCombined : combined;
 }
 
 /**
@@ -2304,21 +2355,26 @@ export function validateJavaLanguageVersionExpression(expression) {
  */
 export function collectLanguageVersionWrites(blockBody, masked) {
   const blockMasked = masked ?? maskStringLiterals(blockBody);
-  const writes = [
-    ...collectIdentifierAssignmentWrites(blockBody, 'languageVersion', blockMasked),
-    ...collectPropertyProviderWrites(blockBody, 'languageVersion', blockMasked),
-    ...collectJavaBeanSetterWrites(blockBody, 'setLanguageVersion', blockMasked),
-  ];
-
   const nestedSpoofRanges = collectBlockBodyRanges(blockBody, blockMasked, /\bext\s*\{/g);
-  const scoped = writes.filter((write) => {
+  const filterLvWrite = (write) => {
     if (indexInsideRanges(write.index, nestedSpoofRanges)) {
       return false;
     }
     const receiver = explicitReceiverChainBefore(blockBody, write.index);
     return isAllowedExplicitReceiver(receiver, LANGUAGE_VERSION_ALLOWED_RECEIVERS);
-  });
+  };
+  const explicitScoped = [
+    ...collectIdentifierAssignmentWrites(blockBody, 'languageVersion', blockMasked),
+    ...collectPropertyProviderWrites(blockBody, 'languageVersion', blockMasked),
+    ...collectJavaBeanSetterWrites(blockBody, 'setLanguageVersion', blockMasked),
+  ].filter(filterLvWrite);
+  const conventionScoped = collectPropertyConventionWrites(
+    blockBody,
+    'languageVersion',
+    blockMasked,
+  ).filter(filterLvWrite);
 
+  const scoped = selectEffectivePropertyWrites(explicitScoped, conventionScoped);
   scoped.sort((left, right) => left.index - right.index);
   return scoped;
 }
@@ -2479,7 +2535,13 @@ export function collectJvmTargetWrites(stripped, masked) {
   writes.push(...collectPropertyMethodCallWrites(stripped, 'jvmTarget', masked));
   writes.push(...collectJavaBeanSetterWrites(stripped, 'setJvmTarget', masked));
 
-  const scoped = filterKotlinJvmTargetScopedWrites(stripped, masked, writes);
+  const explicitScoped = filterKotlinJvmTargetScopedWrites(stripped, masked, writes);
+  const conventionScoped = filterKotlinJvmTargetScopedWrites(
+    stripped,
+    masked,
+    collectPropertyConventionWrites(stripped, 'jvmTarget', masked),
+  );
+  const scoped = selectEffectivePropertyWrites(explicitScoped, conventionScoped);
   scoped.sort((left, right) => left.index - right.index);
   return scoped;
 }
