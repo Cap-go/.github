@@ -1828,7 +1828,7 @@ function isAllowedTaskSelectionReceiver(stripped, index, taskContainerRanges) {
 
 function buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd) {
   const namedTask = chainHeader.match(
-    /(?:\btasks\s*\??\.\s*)?\b(?:named|register)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/,
+    /(?:\btasks\s*\??\.\s*)?\b(?:named|register|create)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/,
   );
   if (namedTask) {
     return `task:named:${namedTask[2]}`;
@@ -1853,7 +1853,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
   /** @type {{ start: number, end: number, closureParam: string, taskScopeKey: string }[]} */
   const ranges = [];
 
-  for (const match of scan.matchAll(/\b(?:withType|named)\s*\(/g)) {
+  for (const match of scan.matchAll(/\b(?:withType|named|register|create)\s*\(/g)) {
     if (!isAllowedTaskSelectionReceiver(stripped, match.index, taskContainerRanges)) {
       continue;
     }
@@ -1885,7 +1885,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     }
   }
 
-  for (const match of scan.matchAll(/\b(?:withType|named)\s*</g)) {
+  for (const match of scan.matchAll(/\b(?:withType|named|register|create)\s*</g)) {
     if (!isAllowedTaskSelectionReceiver(stripped, match.index, taskContainerRanges)) {
       continue;
     }
@@ -2888,7 +2888,7 @@ export function collectJvmTargetWrites(stripped, masked) {
         return range.taskScopeKey;
       }
       const header = blockHeaderBefore(range.start);
-      const namedTask = header.match(/\btasks\s*\??\.\s*(?:named|register)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/);
+      const namedTask = header.match(/\btasks\s*\??\.\s*(?:named|register|create)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/);
       if (namedTask) {
         return `task:named:${namedTask[2]}`;
       }

@@ -3649,4 +3649,50 @@ still outer
     assert.equal(checkGradleFile(file).ok, false);
     fs.rmSync(dir, { recursive: true });
   });
+
+  it('rejects typed tasks.register Groovy KotlinCompile closure with lower jvmTarget', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-'));
+    const file = path.join(dir, 'build.gradle');
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.register('extraKotlin', org.jetbrains.kotlin.gradle.tasks.KotlinCompile) { task ->
+  task.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+}
+`;
+    fs.writeFileSync(file, content);
+    assert.equal(checkGradleFile(file).ok, false);
+    fs.rmSync(dir, { recursive: true });
+  });
+
+  it('rejects typed tasks.register Kotlin DSL KotlinCompile closure with lower jvmTarget', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-'));
+    const file = path.join(dir, 'build.gradle.kts');
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.register<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("extraKotlin") {
+  compilerOptions {
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+  }
+}
+`;
+    fs.writeFileSync(file, content);
+    assert.equal(checkGradleFile(file).ok, false);
+    fs.rmSync(dir, { recursive: true });
+  });
 });
