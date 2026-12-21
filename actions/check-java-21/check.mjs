@@ -1243,17 +1243,22 @@ export function explicitReceiverChainBefore(stripped, index) {
 const JAVA_COMPAT_ALLOWED_RECEIVERS = new Set([
   'this',
   'it',
+  'delegate',
   'options',
   'compileOptions',
+  'delegate.compileOptions',
   'android.compileOptions',
 ]);
 
 const JVM_TARGET_ALLOWED_RECEIVERS = new Set([
   'this',
   'it',
+  'delegate',
   'options',
   'kotlinOptions',
   'compilerOptions',
+  'delegate.kotlinOptions',
+  'delegate.compilerOptions',
   'android.kotlinOptions',
   'kotlin.compilerOptions',
 ]);
@@ -1261,8 +1266,10 @@ const JVM_TARGET_ALLOWED_RECEIVERS = new Set([
 const LANGUAGE_VERSION_ALLOWED_RECEIVERS = new Set([
   'this',
   'it',
+  'delegate',
   'options',
   'toolchain',
+  'delegate.toolchain',
   'java',
   'kotlin',
 ]);

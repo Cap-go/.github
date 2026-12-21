@@ -1564,6 +1564,82 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
       assert.equal(result.ok, true, result.ok === false ? result.message : '');
     });
   }
+  it('rejects Groovy delegate-qualified compileOptions override back to Java 17', () => {
+    const result = validateGradleContent(`
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    delegate.sourceCompatibility = JavaVersion.VERSION_17
+    delegate.targetCompatibility = JavaVersion.VERSION_17
+  }
+}
+`);
+    assert.equal(result.ok, false);
+  });
+
+  it('accepts Groovy delegate-qualified Java 21 compileOptions assignments', () => {
+    const result = validateGradleContent(`
+android {
+  compileOptions {
+    delegate.sourceCompatibility = JavaVersion.VERSION_21
+    delegate.targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`);
+    assert.equal(result.ok, true);
+  });
+
+  it('handles Groovy delegate-qualified kotlinOptions jvmTarget writes', () => {
+    const bad = validateGradleContent(`
+apply plugin: "kotlin-android"
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+  kotlinOptions {
+    jvmTarget = "21"
+    delegate.jvmTarget = "17"
+  }
+}
+`);
+    assert.equal(bad.ok, false);
+
+    const good = validateGradleContent(`
+apply plugin: "kotlin-android"
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+  kotlinOptions {
+    delegate.jvmTarget = "21"
+  }
+}
+`);
+    assert.equal(good.ok, true);
+  });
+
+  it('rejects Groovy delegate-qualified jvmToolchain languageVersion below 21', () => {
+    const result = validateGradleContent(`
+apply plugin: "kotlin-android"
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain {
+    languageVersion = JavaLanguageVersion.of(21)
+    delegate.languageVersion = JavaLanguageVersion.of(17)
+  }
+}
+`);
+    assert.equal(result.ok, false);
+  });
+
 });
 
 describe('checkGradleFile', () => {
