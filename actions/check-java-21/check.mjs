@@ -1922,7 +1922,7 @@ function isAllowedTaskSelectionReceiver(stripped, index, taskContainerRanges) {
 
 function buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd) {
   const namedTask = chainHeader.match(
-    /(?:\btasks\s*\??\.\s*)?\b(?:named|register|create)\s*(?:<[^>]*>)?(?:\s*\(\s*|[ \t]+)(['"])([^'"]+)\1/,
+    /(?:\btasks\s*\??\.\s*)?\b(?:named|register|create|getByName|findByName|maybeCreate|replace)\s*(?:<[^>]*>)?(?:\s*\(\s*|[ \t]+)(['"])([^'"]+)\1/,
   );
   if (namedTask) {
     return `task:named:${namedTask[2]}`;
@@ -2038,7 +2038,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     });
   };
 
-  for (const match of scan.matchAll(/\b(?:withType|named|register|create)\s*\(/g)) {
+  for (const match of scan.matchAll(/\b(?:withType|named|register|create|getByName|findByName|maybeCreate|replace)\s*\(/g)) {
     if (!isAllowedTaskSelectionReceiver(stripped, match.index, taskContainerRanges)) {
       continue;
     }
@@ -2051,7 +2051,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     const hasExplicitKotlinType = /\bKotlin(?:Jvm)?Compile\b/.test(innerScan);
     const isUntypedNamedTask =
       !hasExplicitKotlinType &&
-      /^named\s*\($/.test(match[0]) &&
+      /^(?:named|getByName|findByName|maybeCreate|replace)\s*\($/.test(match[0]) &&
       !/\b(?:JavaCompile|Test|Jar|Copy|Delete|Exec|DefaultTask)\b/.test(innerScan);
     if (!hasExplicitKotlinType && !isUntypedNamedTask) {
       continue;
@@ -2072,7 +2072,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     }
   }
 
-  for (const match of scan.matchAll(/\b(?:withType|named|register|create)\s*</g)) {
+  for (const match of scan.matchAll(/\b(?:withType|named|register|create|getByName|findByName|maybeCreate|replace)\s*</g)) {
     if (!isAllowedTaskSelectionReceiver(stripped, match.index, taskContainerRanges)) {
       continue;
     }
@@ -2105,7 +2105,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     }
   }
 
-  for (const match of scan.matchAll(/\b(withType|named|register|create)[ \t]+(?![(<])/g)) {
+  for (const match of scan.matchAll(/\b(withType|named|register|create|getByName|findByName|maybeCreate|replace)[ \t]+(?![(<])/g)) {
     if (!isAllowedTaskSelectionReceiver(stripped, match.index, taskContainerRanges)) {
       continue;
     }
@@ -2156,7 +2156,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
           const hasExplicitKotlinType = /\bKotlin(?:Jvm)?Compile\b/.test(headerScan);
           const isUntypedNamedTask =
             !hasExplicitKotlinType &&
-            methodName === 'named' &&
+            /^(?:named|getByName|findByName|maybeCreate|replace)$/.test(methodName) &&
             !/\b(?:JavaCompile|Test|Jar|Copy|Delete|Exec|DefaultTask)\b/.test(headerScan);
           if (!hasExplicitKotlinType && !isUntypedNamedTask) {
             break;
