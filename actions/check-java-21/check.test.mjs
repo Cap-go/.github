@@ -148,6 +148,64 @@ ext {
   });
 });
 
+describe('slashy string braces in configuration blocks', () => {
+  it('fails when slashy closing brace precedes Java 17 overrides in compileOptions', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    def closingBrace = /}/
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes when slashy closing brace precedes Java 21 declarations in compileOptions', () => {
+    const content = `
+android {
+  compileOptions {
+    def closingBrace = /}/
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails when dollar-slashy closing brace precedes Java 17 overrides in compileOptions', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    def closingBrace = $/}/$
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes when dollar-slashy closing brace precedes Java 21 declarations in compileOptions', () => {
+    const content = `
+android {
+  compileOptions {
+    def closingBrace = $/}/$
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+});
+
 describe('division versus slashy string delimiters', () => {
   const java21Android = `
 android {

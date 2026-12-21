@@ -126,7 +126,7 @@ export function collectJavaBeanSetterWrites(stripped, setterName, masked) {
   const parenMarker = new RegExp(String.raw`\b${setterName}\s*\(`, 'g');
   for (const match of scan.matchAll(parenMarker)) {
     const openParenIndex = match.index + match[0].length - 1;
-    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (inner !== null) {
       writes.push({ index: match.index, expression: normalizeExpression(inner) });
     }
@@ -211,6 +211,7 @@ export function isNewStatementLine(line) {
  * @returns {string}
  */
 export function extractAssignmentRhs(stripped, rhsStart) {
+  const scan = maskStringLiterals(stripped);
   let pos = rhsStart;
   const len = stripped.length;
   const depths = { paren: 0, brace: 0, bracket: 0 };
@@ -222,7 +223,7 @@ export function extractAssignmentRhs(stripped, rhsStart) {
   lineStart = pos;
 
   while (pos < len) {
-    const ch = stripped[pos];
+    const ch = scan[pos];
 
     if (ch === '"' || ch === "'") {
       const quote = ch;
@@ -648,7 +649,7 @@ function kotlinPluginIdFromApplyPluginArgument(callBody) {
 function detectKotlinPluginDeclarations(stripped, masked) {
   for (const match of masked.matchAll(/\bapply\s*\(/g)) {
     const openParenIndex = match.index + match[0].length - 1;
-    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    const inner = extractBalancedParenContent(stripped, openParenIndex, masked);
     if (inner !== null && kotlinPluginIdFromApplyPluginArgument(inner)) {
       return true;
     }
@@ -685,7 +686,7 @@ function detectKotlinPluginDeclarations(stripped, masked) {
 
   for (const match of masked.matchAll(/\bkotlin\s*\(/g)) {
     const openParenIndex = match.index + match[0].length - 1;
-    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    const inner = extractBalancedParenContent(stripped, openParenIndex, masked);
     if (inner === null) {
       continue;
     }
@@ -733,33 +734,17 @@ export function collectIdentifierAssignmentWrites(stripped, identifier, masked) 
  * @param {number} openParenIndex
  * @returns {string | null}
  */
-export function extractBalancedParenContent(stripped, openParenIndex) {
-  if (stripped[openParenIndex] !== '(') {
+export function extractBalancedParenContent(stripped, openParenIndex, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  if (scan[openParenIndex] !== '(') {
     return null;
   }
 
   let depth = 0;
   const start = openParenIndex + 1;
 
-  for (let i = openParenIndex; i < stripped.length; i += 1) {
-    const ch = stripped[i];
-
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      i += 1;
-      while (i < stripped.length) {
-        if (stripped[i] === '\\' && i + 1 < stripped.length) {
-          i += 2;
-          continue;
-        }
-        if (stripped[i] === quote) {
-          break;
-        }
-        i += 1;
-      }
-      continue;
-    }
-
+  for (let i = openParenIndex; i < scan.length; i += 1) {
+    const ch = scan[i];
     if (ch === '(') {
       depth += 1;
     } else if (ch === ')') {
@@ -776,35 +761,20 @@ export function extractBalancedParenContent(stripped, openParenIndex) {
 /**
  * @param {string} stripped
  * @param {number} openBraceIndex
+ * @param {string} [masked]
  * @returns {string | null}
  */
-export function extractBalancedBraceContent(stripped, openBraceIndex) {
-  if (stripped[openBraceIndex] !== '{') {
+export function extractBalancedBraceContent(stripped, openBraceIndex, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  if (scan[openBraceIndex] !== '{') {
     return null;
   }
 
   let depth = 0;
   const start = openBraceIndex + 1;
 
-  for (let i = openBraceIndex; i < stripped.length; i += 1) {
-    const ch = stripped[i];
-
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      i += 1;
-      while (i < stripped.length) {
-        if (stripped[i] === '\\' && i + 1 < stripped.length) {
-          i += 2;
-          continue;
-        }
-        if (stripped[i] === quote) {
-          break;
-        }
-        i += 1;
-      }
-      continue;
-    }
-
+  for (let i = openBraceIndex; i < scan.length; i += 1) {
+    const ch = scan[i];
     if (ch === '{') {
       depth += 1;
     } else if (ch === '}') {
@@ -830,7 +800,7 @@ export function collectPropertySetArguments(stripped, propertyName, masked) {
 
   for (const match of scan.matchAll(marker)) {
     const openParenIndex = match.index + match[0].length - 1;
-    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (inner !== null) {
       argumentsList.push(inner.trim());
     }
@@ -851,7 +821,7 @@ export function collectPropertySetWrites(stripped, propertyName, masked) {
 
   for (const match of scan.matchAll(setMarker)) {
     const openParenIndex = match.index + match[0].length - 1;
-    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (inner !== null) {
       writes.push({ index: match.index, expression: normalizeExpression(inner) });
     }
@@ -872,7 +842,7 @@ export function collectPropertyMethodCallWrites(stripped, propertyName, masked) 
 
   for (const match of scan.matchAll(callMarker)) {
     const openParenIndex = match.index + match[0].length - 1;
-    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (inner !== null) {
       writes.push({ index: match.index, expression: normalizeExpression(inner) });
     }
@@ -1106,7 +1076,7 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
 
   for (const match of scan.matchAll(/\bcompileOptions\s*\{/g)) {
     const openBraceIndex = match.index + match[0].length - 1;
-    const body = extractBalancedBraceContent(stripped, openBraceIndex);
+    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
       ranges.push({
         start: openBraceIndex + 1,
@@ -1184,7 +1154,7 @@ function collectBlockBodyRanges(stripped, masked, blockOpenRe) {
 
   for (const match of scan.matchAll(blockOpenRe)) {
     const openBraceIndex = match.index + match[0].length - 1;
-    const body = extractBalancedBraceContent(stripped, openBraceIndex);
+    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
       ranges.push({
         start: openBraceIndex + 1,
@@ -1220,7 +1190,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
 
   for (const match of scan.matchAll(/\btasks\.withType\s*\(/g)) {
     const openParenIndex = match.index + match[0].length - 1;
-    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (inner === null || !/KotlinCompile/.test(inner)) {
       continue;
     }
@@ -1229,7 +1199,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (stripped[afterParen] !== '{') {
       continue;
     }
-    const body = extractBalancedBraceContent(stripped, afterParen);
+    const body = extractBalancedBraceContent(stripped, afterParen, scan);
     if (body !== null) {
       ranges.push({ start: afterParen + 1, end: afterParen + 1 + body.length });
     }
@@ -1248,7 +1218,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (stripped[afterType] !== '{') {
       continue;
     }
-    const body = extractBalancedBraceContent(stripped, afterType);
+    const body = extractBalancedBraceContent(stripped, afterType, scan);
     if (body !== null) {
       ranges.push({ start: afterType + 1, end: afterType + 1 + body.length });
     }
@@ -1521,7 +1491,7 @@ export function collectJvmToolchainDeclarations(stripped, masked) {
 
   for (const match of scan.matchAll(JVM_TOOLCHAIN_CALL_MARKER_RE)) {
     const openParenIndex = match.index + match[0].length - 1;
-    const body = extractBalancedParenContent(stripped, openParenIndex);
+    const body = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (body !== null) {
       declarations.push({ index: match.index, kind: 'call', body });
     }
@@ -1529,7 +1499,7 @@ export function collectJvmToolchainDeclarations(stripped, masked) {
 
   for (const match of scan.matchAll(JVM_TOOLCHAIN_BLOCK_MARKER_RE)) {
     const openBraceIndex = match.index + match[0].length - 1;
-    const body = extractBalancedBraceContent(stripped, openBraceIndex);
+    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
       declarations.push({ index: match.index, kind: 'block', body });
     }
