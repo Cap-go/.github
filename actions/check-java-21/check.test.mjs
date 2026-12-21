@@ -405,4 +405,188 @@ android {
       },
     );
   });
+
+  it('rejects 1.21 as a Kotlin jvmTarget', () => {
+    withTempGradle(
+      'build.gradle',
+      `
+plugins {
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+  kotlinOptions {
+    jvmTarget = '1.21'
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /jvmTarget/);
+      },
+    );
+  });
+
+  it('rejects continued Kotlin assignment expressions ending in a non-21 value', () => {
+    withTempGradle(
+      'build.gradle.kts',
+      `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+      .let { JavaVersion.VERSION_17 }
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /Invalid sourceCompatibility/);
+      },
+    );
+  });
+
+  it('ignores local declarations and foreign receivers in compileOptions', () => {
+    withTempGradle(
+      'build.gradle',
+      `
+android {
+  compileOptions {
+    def sourceCompatibility = JavaVersion.VERSION_21
+    other.targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /Missing sourceCompatibility/);
+        assert.match(res.errors.join('\n'), /Missing targetCompatibility/);
+      },
+    );
+  });
+
+  it('handles multiple spaces before = and .set(', () => {
+    withTempGradle(
+      'build.gradle.kts',
+      `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility   =   JavaVersion.VERSION_21
+    targetCompatibility   =   JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget   .set(JvmTarget.JVM_21)
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, true, res.errors.join('\n'));
+      },
+    );
+  });
+
+  it('rejects variable-held languageVersion in jvmToolchain block and qualified toolchain.languageVersion', () => {
+    withTempGradle(
+      'build.gradle.kts',
+      `
+val myJdk = JavaLanguageVersion.of(17)
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain {
+    languageVersion.set(myJdk)
+  }
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /toolchain/);
+      },
+    );
+    withTempGradle(
+      'build.gradle.kts',
+      `
+val myJdk = JavaLanguageVersion.of(17)
+java.toolchain.languageVersion.set(myJdk)
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /toolchain/);
+      },
+    );
+  });
+
+  it('ignores string-contained kotlinOptions block markers in Java-only modules', () => {
+    withTempGradle(
+      'build.gradle',
+      `
+def note = "kotlinOptions {}"
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, true, res.errors.join('\n'));
+      },
+    );
+  });
+
+  it('requires compileOptions inside android and jvmTarget inside kotlinOptions/compilerOptions', () => {
+    withTempGradle(
+      'build.gradle',
+      `
+plugins {
+  id 'org.jetbrains.kotlin.android'
+}
+java {
+  sourceCompatibility = JavaVersion.VERSION_21
+  targetCompatibility = JavaVersion.VERSION_21
+}
+ext {
+  jvmTarget = "21"
+}
+android {
+  compileOptions {}
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /Missing sourceCompatibility/);
+        assert.match(res.errors.join('\n'), /Missing targetCompatibility/);
+        assert.match(res.errors.join('\n'), /Kotlin Android module missing jvmTarget/);
+      },
+    );
+  });
 });

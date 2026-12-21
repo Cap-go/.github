@@ -109,21 +109,67 @@ function isInsideStringLiteral(text, index) {
   return quote !== null;
 }
 
+/**
+ * Return true if the property occurrence at index is a local declaration (def/val/var/final)
+ * or accessed on an explicit receiver outside allowedReceivers.
+ * @param {string} text
+ * @param {number} index
+ * @param {Set<string>} allowedReceivers
+ * @returns {boolean}
+ */
+function isLocalOrForeignReceiver(text, index, allowedReceivers) {
+  const lineStart = text.lastIndexOf('\n', index - 1) + 1;
+  const prefix = text.slice(lineStart, index).trimEnd();
+  if (/\b(?:def|val|var|final)$/.test(prefix)) {
+    return true;
+  }
+  if (prefix.endsWith('.')) {
+    const recvMatch = prefix.slice(0, -1).match(/([A-Za-z_][A-Za-z0-9_]*)$/);
+    if (!recvMatch || !allowedReceivers.has(recvMatch[1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * If the next non-blank line after matchEnd starts with a member continuation dot `.`,
+ * append it so chained expressions like `.let { ... }` are not silently truncated.
+ * @param {string} text
+ * @param {number} matchEnd
+ * @param {string} value
+ * @returns {string}
+ */
+function appendDotContinuation(text, matchEnd, value) {
+  const nl = text.indexOf('\n', matchEnd);
+  if (nl === -1) {
+    return value;
+  }
+  const rest = text.slice(nl + 1).replace(/^[ \t]*\n/gm, '');
+  const trimmed = rest.trimStart();
+  if (trimmed.startsWith('.')) {
+    const contLine = trimmed.split('\n', 1)[0].trim();
+    return `${value} ${contLine}`;
+  }
+  return value;
+}
+
 const JAVA_21_COMPAT_RE = /^(?:JavaVersion\.VERSION_21|VERSION_21|['"]?(?:21|1\.21)['"]?)$/;
-const JVM_21_TARGET_RE = /^(?:(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_21|JVM_21|['"]?(?:21|1\.21)['"]?)$/;
+const JVM_21_TARGET_RE = /^(?:(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_21|JVM_21|['"]?21['"]?)$/;
 const TOOLCHAIN_21_RE = /^(?:(?:JavaLanguageVersion\.of\s*\(\s*)?['"]?21['"]?(?:\s*\))?)$/;
 
 /**
  * Extract RHS values for assignments, direct calls, or .set(...) / .convention(...) calls on a property name.
  * @param {string} text
  * @param {string} prop
+ * @param {Set<string>} [allowedReceivers]
  * @returns {string[]}
  */
-function collectPropertyValues(text, prop) {
+function collectPropertyValues(text, prop, allowedReceivers = new Set()) {
   const values = [];
   const patterns = [
     new RegExp(`\\b${prop}[ \\t]*=[ \\t]*([^\\n;{}]+)`, 'g'),
-    new RegExp(`\\b${prop}[ \\t]+(?![.=])([^\\n;{}]+)`, 'g'),
+    new RegExp(`\\b${prop}[ \\t]+(?![\\s.=])([^\\n;{}]+)`, 'g'),
     new RegExp(`\\b${prop}[ \\t]*\\(\\s*([^)\\n{}]+)\\s*\\)`, 'g'),
     new RegExp(
       `\\b${prop}\\s*\\.\\s*(?:set|convention)\\s*\\(\\s*((?:JavaLanguageVersion\\.of\\s*\\([^)]*\\)|[^\\n)]+))\\s*\\)`,
@@ -133,10 +179,12 @@ function collectPropertyValues(text, prop) {
 
   for (const re of patterns) {
     for (const match of text.matchAll(re)) {
-      if (isInsideStringLiteral(text, match.index ?? 0)) {
+      const idx = match.index ?? 0;
+      if (isInsideStringLiteral(text, idx) || isLocalOrForeignReceiver(text, idx, allowedReceivers)) {
         continue;
       }
-      const value = match[1].trim().replace(/[,;]+$/, '').trim();
+      const raw = match[1].trim().replace(/[,;]+$/, '').trim();
+      const value = appendDotContinuation(text, idx + match[0].length, raw);
       if (value && !value.startsWith('{') && !value.startsWith('(')) {
         values.push(value);
       }
@@ -146,7 +194,7 @@ function collectPropertyValues(text, prop) {
 }
 
 /**
- * Extract the bodies of named brace blocks like `toolchain { ... }`.
+ * Extract the bodies of named brace blocks like `compileOptions { ... }`.
  * @param {string} text
  * @param {string} blockName
  * @returns {string[]}
@@ -155,10 +203,11 @@ function extractBlockBodies(text, blockName) {
   const bodies = [];
   const re = new RegExp(`\\b${blockName}\\s*\\{`, 'g');
   for (const match of text.matchAll(re)) {
-    const start = (match.index ?? 0) + match[0].length;
-    if (isInsideStringLiteral(text, match.index ?? 0)) {
+    const idx = match.index ?? 0;
+    if (isInsideStringLiteral(text, idx)) {
       continue;
     }
+    const start = idx + match[0].length;
     let depth = 1;
     let i = start;
     while (i < text.length && depth > 0) {
@@ -174,13 +223,64 @@ function extractBlockBodies(text, blockName) {
 }
 
 /**
- * Extract arguments from jvmToolchain(...) calls and JDK toolchain languageVersion settings.
+ * Extract compatibility property values declared in Android compileOptions blocks
+ * or via qualified `compileOptions.<prop>` statements.
+ * @param {string} text
+ * @param {string} prop
+ * @returns {string[]}
+ */
+function collectCompileOptionValues(text, prop) {
+  const values = [];
+  const allowed = new Set(['compileOptions', 'it', 'this']);
+  for (const androidBody of extractBlockBodies(text, 'android')) {
+    for (const compileBody of extractBlockBodies(androidBody, 'compileOptions')) {
+      values.push(...collectPropertyValues(compileBody, prop, allowed));
+    }
+    for (const m of androidBody.matchAll(new RegExp(`\\bcompileOptions\\s*\\.\\s*${prop}\\b[^\\n;{}]*`, 'g'))) {
+      if (!isInsideStringLiteral(androidBody, m.index ?? 0)) {
+        values.push(...collectPropertyValues(m[0], prop, allowed));
+      }
+    }
+  }
+  for (const m of text.matchAll(new RegExp(`\\bandroid\\s*\\.\\s*compileOptions\\s*\\.\\s*${prop}\\b[^\\n;{}]*`, 'g'))) {
+    if (!isInsideStringLiteral(text, m.index ?? 0)) {
+      values.push(...collectPropertyValues(m[0], prop, allowed));
+    }
+  }
+  return values;
+}
+
+/**
+ * Extract Kotlin jvmTarget values from kotlinOptions / compilerOptions blocks
+ * or qualified `kotlinOptions.jvmTarget` / `compilerOptions.jvmTarget` statements.
+ * @param {string} text
+ * @returns {string[]}
+ */
+function collectKotlinJvmTargets(text) {
+  const values = [];
+  const allowed = new Set(['kotlinOptions', 'compilerOptions', 'it', 'this']);
+  for (const blockName of ['kotlinOptions', 'compilerOptions']) {
+    for (const body of extractBlockBodies(text, blockName)) {
+      values.push(...collectPropertyValues(body, 'jvmTarget', allowed));
+    }
+    for (const m of text.matchAll(new RegExp(`\\b${blockName}\\s*\\.\\s*jvmTarget\\b[^\\n;{}]*`, 'g'))) {
+      if (!isInsideStringLiteral(text, m.index ?? 0)) {
+        values.push(...collectPropertyValues(m[0], 'jvmTarget', allowed));
+      }
+    }
+  }
+  return values;
+}
+
+/**
+ * Extract arguments from jvmToolchain(...) calls, toolchain/jvmToolchain blocks,
+ * and qualified `toolchain.languageVersion` statements.
  * @param {string} text
  * @returns {string[]}
  */
 function collectToolchainValues(text) {
   const values = [];
-  for (const match of text.matchAll(/\bjvmToolchain\s*(?:\(\s*([^)\n{}]+)\s*\)|[ \t]+([^\s\n;{}]+))/g)) {
+  for (const match of text.matchAll(/\bjvmToolchain\s*(?:\(\s*([^)\n{}]+)\s*\)|[ \t]+(?![\s.=])([^\s\n;{}]+))/g)) {
     if (isInsideStringLiteral(text, match.index ?? 0)) {
       continue;
     }
@@ -189,14 +289,19 @@ function collectToolchainValues(text) {
       values.push(raw);
     }
   }
-  for (const body of extractBlockBodies(text, 'toolchain')) {
-    for (const value of collectPropertyValues(body, 'languageVersion')) {
-      values.push(value);
+  const allowed = new Set(['toolchain', 'jvmToolchain', 'it', 'this']);
+  for (const blockName of ['toolchain', 'jvmToolchain']) {
+    for (const body of extractBlockBodies(text, blockName)) {
+      values.push(...collectPropertyValues(body, 'languageVersion', allowed));
     }
   }
-  for (const value of collectPropertyValues(text, 'languageVersion')) {
-    if (/^JavaLanguageVersion\b/.test(value) && !values.includes(value)) {
-      values.push(value);
+  for (const m of text.matchAll(/\btoolchain\s*\.\s*languageVersion\b[^\n;{}]*/g)) {
+    if (!isInsideStringLiteral(text, m.index ?? 0)) {
+      for (const v of collectPropertyValues(m[0], 'languageVersion', allowed)) {
+        if (!values.includes(v)) {
+          values.push(v);
+        }
+      }
     }
   }
   return values;
@@ -207,12 +312,19 @@ function collectToolchainValues(text) {
  * @returns {boolean}
  */
 function usesKotlin(text) {
-  return (
+  if (
     /['"]org\.jetbrains\.kotlin\.android['"]/.test(text) ||
     /['"]kotlin-android['"]/.test(text) ||
-    /\bkotlin\s*\(\s*['"]android['"]\s*\)/.test(text) ||
-    /\b(?:kotlinOptions|compilerOptions)\s*\{/.test(text)
-  );
+    /\bkotlin\s*\(\s*['"]android['"]\s*\)/.test(text)
+  ) {
+    return true;
+  }
+  for (const match of text.matchAll(/\b(?:kotlinOptions|compilerOptions)\s*\{/g)) {
+    if (!isInsideStringLiteral(text, match.index ?? 0)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -229,7 +341,7 @@ export function checkGradleFile(filePath) {
   const stripped = stripComments(fs.readFileSync(filePath, 'utf8'));
 
   for (const prop of ['sourceCompatibility', 'targetCompatibility']) {
-    const values = collectPropertyValues(stripped, prop);
+    const values = collectCompileOptionValues(stripped, prop);
     if (values.length === 0) {
       errors.push(`Missing ${prop} = JavaVersion.VERSION_21`);
     } else if (!values.every((v) => JAVA_21_COMPAT_RE.test(v))) {
@@ -244,7 +356,7 @@ export function checkGradleFile(filePath) {
   }
   const hasJava21Toolchain = toolchains.length > 0 && invalidToolchains.length === 0;
 
-  const jvmTargets = collectPropertyValues(stripped, 'jvmTarget');
+  const jvmTargets = collectKotlinJvmTargets(stripped);
   const invalidJvmTargets = jvmTargets.filter((v) => !JVM_21_TARGET_RE.test(v));
   if (invalidJvmTargets.length > 0) {
     errors.push(`Invalid Kotlin jvmTarget value(s): ${invalidJvmTargets.join(', ')} (expected 21 / JvmTarget.JVM_21)`);
