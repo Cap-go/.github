@@ -2015,6 +2015,46 @@ export function isJvmToolchainInKotlinScope(stripped, masked, index, maskOptions
  * @param {string | null} receiver
  * @returns {boolean}
  */
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @param {{ start: number, end: number, closureParam: string }} configureRange
+ * @returns {{ start: number, end: number, closureParam: string }[]}
+ */
+function collectNestedTaskKotlinOptionsRanges(stripped, masked, configureRange) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  const bodySlice = scan.slice(configureRange.start, configureRange.end);
+  const param = configureRange.closureParam;
+  /** @type {{ start: number, end: number, closureParam: string }[]} */
+  const ranges = [];
+
+  for (const match of bodySlice.matchAll(/\b(kotlinOptions|compilerOptions)\s*\{/g)) {
+    const optionName = /** @type {'kotlinOptions' | 'compilerOptions'} */ (match[1]);
+    const blockStart = configureRange.start + match.index;
+    const blockReceiver = explicitReceiverChainBefore(stripped, blockStart);
+    const allowedReceiver =
+      blockReceiver === null
+        ? !isKotlinJvmTargetImplicitReceiverShadowed(scan, blockStart, configureRange, optionName)
+        : blockReceiver === 'this' || blockReceiver === 'delegate' || blockReceiver === param;
+    if (!allowedReceiver) {
+      continue;
+    }
+    const openBraceIndex = blockStart + match[0].length - 1;
+    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
+    if (body === null) {
+      continue;
+    }
+    const bodyStart = openBraceIndex + 1;
+    ranges.push({
+      start: bodyStart,
+      end: bodyStart + body.length,
+      closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
+    });
+  }
+
+  return ranges;
+}
+
 export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, writeIndex, receiver) {
   const configureRanges = collectKotlinCompileTaskConfigureRanges(stripped, masked);
   const insideConfigure = configureRanges.find(
@@ -2025,7 +2065,12 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
       return true;
     }
     const param = insideConfigure.closureParam;
-    if (receiver === `${param}.kotlinOptions` || receiver === `${param}.compilerOptions`) {
+    if (
+      receiver === `${param}.kotlinOptions` ||
+      receiver === `${param}.compilerOptions` ||
+      receiver === 'this.kotlinOptions' ||
+      receiver === 'this.compilerOptions'
+    ) {
       return true;
     }
     if (receiver === 'kotlinOptions') {
@@ -2042,6 +2087,20 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
         writeIndex,
         insideConfigure,
         'compilerOptions',
+      );
+    }
+    const nestedOptionsRanges = collectNestedTaskKotlinOptionsRanges(
+      stripped,
+      masked,
+      insideConfigure,
+    );
+    const insideNestedOptions = nestedOptionsRanges.find(
+      (range) => writeIndex >= range.start && writeIndex < range.end,
+    );
+    if (insideNestedOptions) {
+      return (
+        receiver === insideNestedOptions.closureParam ||
+        isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS)
       );
     }
     return false;
