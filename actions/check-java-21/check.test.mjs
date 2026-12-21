@@ -148,6 +148,62 @@ ext {
   });
 });
 
+describe('division versus slashy string delimiters', () => {
+  const java21Android = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+
+  for (const prefix of [
+    'def half = 10 / 2\n',
+    'def ratio = foo / bar\n',
+    'def avg = (a + b) / 2\n',
+  ]) {
+    it(`passes Java 21 build after spaced division: ${prefix.trim()}`, () => {
+      assert.equal(validateGradleContent(`${prefix}${java21Android}`).ok, true);
+    });
+  }
+
+  it('still masks fake compileOptions inside slashy string after equals', () => {
+    const content = `
+android {
+  compileOptions {
+  }
+}
+def doc = /compileOptions { sourceCompatibility JavaVersion.VERSION_21 }/
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('still masks slashy string after return keyword', () => {
+    const content = `
+android {
+  compileOptions {
+  }
+}
+def check() {
+  return /compileOptions { sourceCompatibility JavaVersion.VERSION_21 }/
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('still masks slashy string after opening parenthesis', () => {
+    const content = `
+android {
+  compileOptions {
+  }
+}
+println(/jvmTarget = '21' compileOptions sourceCompatibility JavaVersion.VERSION_21/)
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+});
+
 describe('CodeRabbit lexical and scope regressions', () => {
   it('ignores compileOptions text inside Groovy slashy and dollar-slashy strings', () => {
     const content = `

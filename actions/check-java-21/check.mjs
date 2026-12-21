@@ -419,6 +419,15 @@ function skipPluginArgumentWhitespace(stripped, index) {
  * @param {number} index
  * @returns {boolean}
  */
+/**
+ * @param {string} code
+ * @param {number} slashIndex
+ * @returns {string}
+ */
+function nonWhitespacePrefixBeforeSlash(code, slashIndex) {
+  return code.slice(0, slashIndex).replace(/[ \t\r\n]+$/g, '');
+}
+
 export function isLikelySlashyStringStart(code, index) {
   if (code[index] !== '/') {
     return false;
@@ -426,11 +435,59 @@ export function isLikelySlashyStringStart(code, index) {
   if (code[index + 1] === '/' || code[index + 1] === '*') {
     return false;
   }
-  const prev = index > 0 ? code[index - 1] : '';
-  if (/[\w)\]'"$]/.test(prev)) {
+
+  const prefix = nonWhitespacePrefixBeforeSlash(code, index);
+  if (prefix.length === 0) {
+    return true;
+  }
+
+  if (prefix.endsWith('++') || prefix.endsWith('--')) {
     return false;
   }
-  return true;
+
+  const last = prefix[prefix.length - 1];
+  if (last === ')' || last === ']' || last === "'" || last === '"') {
+    return false;
+  }
+
+  if (/[\w$]$/.test(prefix)) {
+    return false;
+  }
+
+  if (/[\d.]$/.test(prefix)) {
+    return false;
+  }
+
+  const slashyAfterOperators = [
+    '==~',
+    '=~',
+    '>>>',
+    '>>',
+    '<<',
+    '**',
+    '&&',
+    '||',
+    '->',
+    '?:',
+    '?.' ,
+    '<=',
+    '>=',
+    '==',
+    '!=',
+  ];
+  if (slashyAfterOperators.some((op) => prefix.endsWith(op))) {
+    return true;
+  }
+
+  if ('=([{,:;?~+-*%&|^!<>'.includes(last)) {
+    return true;
+  }
+
+  if (/\b(?:return|in|case|assert)\s*$/i.test(prefix)) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
