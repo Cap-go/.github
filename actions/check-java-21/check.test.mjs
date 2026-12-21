@@ -3263,6 +3263,100 @@ kotlin { k ->
       false,
     );
   });
+
+  it('collects toolchain, compileOptions, kotlinOptions, and jvmToolchain blocks with empty parens or parenthesized closures', () => {
+    const toolchainEmptyParens = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.set(JavaLanguageVersion.of(21))
+  }
+  toolchain() {
+    languageVersion.set(JavaLanguageVersion.of(17))
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(toolchainEmptyParens, 'android/build.gradle', { hasKotlinSources: false }).ok,
+      false,
+    );
+
+    const toolchainParenClosure = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain({
+    languageVersion.set(JavaLanguageVersion.of(17))
+  })
+}
+`;
+    assert.equal(
+      validateGradleContent(toolchainParenClosure, 'android/build.gradle', { hasKotlinSources: false }).ok,
+      false,
+    );
+
+    const compileOptionsEmptyParens = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+  compileOptions() {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(compileOptionsEmptyParens, 'android/build.gradle', { hasKotlinSources: false }).ok,
+      false,
+    );
+
+    const jvmToolchainParenClosure = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain({
+    languageVersion.set(JavaLanguageVersion.of(17))
+  })
+}
+`;
+    assert.equal(
+      validateGradleContent(jvmToolchainParenClosure, 'android/build.gradle', { hasKotlinSources: true }).ok,
+      false,
+    );
+
+    const jvmToolchainEmptyParensCompliant = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain() {
+    languageVersion.set(JavaLanguageVersion.of(21))
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(jvmToolchainEmptyParensCompliant, 'android/build.gradle', { hasKotlinSources: true }).ok,
+      true,
+    );
+  });
 });
 
 describe('checkGradleFile', () => {

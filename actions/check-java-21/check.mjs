@@ -16,7 +16,7 @@ const ALLOWED_JAVA_COMPAT_VALUE = 'JavaVersion.VERSION_21';
 
 const JVM_TOOLCHAIN_CALL_MARKER_RE = /\bjvmToolchain\s*\(/g;
 const JVM_TOOLCHAIN_BARE_CALL_MARKER_RE = /\bjvmToolchain[ \t]+(?![=({\s.?])/g;
-const JVM_TOOLCHAIN_BLOCK_MARKER_RE = /\bjvmToolchain\s*\{/g;
+const JVM_TOOLCHAIN_BLOCK_MARKER_RE = /\bjvmToolchain(?:\s*\(\s*\)|\s*\()?\s*\{/g;
 
 const JAVA_LANGUAGE_VERSION_EXACT_21_RE =
   /^(?:org\.gradle\.jvm\.toolchain\.)?JavaLanguageVersion\.of\s*\(\s*21\s*\)$/;
@@ -27,7 +27,7 @@ const KOTLIN_PLUGIN_ID_RE =
   /\bkotlin-android\b|org\.jetbrains\.kotlin\.(?:android|jvm)\b/i;
 const KOTLIN_VERSION_CATALOG_ALIAS_RE =
   /\balias\s*\([^)]*kotlin[^)]*android[^)]*\)/i;
-const KOTLIN_BLOCK_RE = /\bkotlin\s*\{/;
+const KOTLIN_BLOCK_RE = /\bkotlin(?:\s*\(\s*\)|\s*\()?\s*\{/;
 const KOTLIN_OPTIONS_RE = /\bkotlinOptions\b|\bcompilerOptions\b/;
 
 const COMPARISON_OPERATOR_PREFIX_RE = /^(?:===|!==|==|!=|<=|>=)/;
@@ -1356,7 +1356,7 @@ export function collectAndroidBlockRanges(stripped, masked) {
   return collectFilteredBlockBodyRanges(
     stripped,
     masked,
-    /\bandroid\s*\{/g,
+    /\bandroid(?:\s*\(\s*\)|\s*\()?\s*\{/g,
     isAllowedAndroidConfigurationBlockStart,
   );
 }
@@ -1368,7 +1368,7 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
   /** @type {{ start: number, end: number }[]} */
   const ranges = [];
 
-  for (const match of scan.matchAll(/\bcompileOptions\s*\{/g)) {
+  for (const match of scan.matchAll(/\bcompileOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g)) {
     const blockStart = match.index;
     const insideAndroidBlock = androidRanges.some(
       (range) => blockStart >= range.start && blockStart < range.end,
@@ -1376,9 +1376,9 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
     const afterCompileOptions = stripped.slice(blockStart);
     const qualifiedAndroidCompileOptions =
       (hasDottedReceiverBefore(stripped, blockStart, 'android.') &&
-        /^compileOptions\s*\{/.test(afterCompileOptions)) ||
+        /^compileOptions(?:\s*\(\s*\)|\s*\()?\s*\{/.test(afterCompileOptions)) ||
       (hasDottedReceiverBefore(stripped, blockStart, 'project.android.') &&
-        /^compileOptions\s*\{/.test(afterCompileOptions));
+        /^compileOptions(?:\s*\(\s*\)|\s*\()?\s*\{/.test(afterCompileOptions));
     if (!insideAndroidBlock && !qualifiedAndroidCompileOptions) {
       continue;
     }
@@ -1557,9 +1557,9 @@ export function isAllowedCompileOptionsConfigurationReceiver(stripped, compileOp
   const afterCompileOptions = stripped.slice(compileOptionsBlockStart);
   return (
     (hasDottedReceiverBefore(stripped, compileOptionsBlockStart, 'android.') &&
-      /^compileOptions\s*\{/.test(afterCompileOptions)) ||
+      /^compileOptions(?:\s*\(\s*\)|\s*\()?\s*\{/.test(afterCompileOptions)) ||
     (hasDottedReceiverBefore(stripped, compileOptionsBlockStart, 'project.android.') &&
-      /^compileOptions\s*\{/.test(afterCompileOptions))
+      /^compileOptions(?:\s*\(\s*\)|\s*\()?\s*\{/.test(afterCompileOptions))
   );
 }
 
@@ -1705,7 +1705,7 @@ function isKotlinJvmTargetImplicitReceiverShadowed(masked, writeIndex, configure
 export function collectExcludedKotlinSpoofBlockRanges(stripped, masked) {
   return [
     ...collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g),
-    ...collectBlockBodyRanges(stripped, masked, /\bjava\s*\{/g),
+    ...collectBlockBodyRanges(stripped, masked, /\bjava(?:\s*\(\s*\)|\s*\()?\s*\{/g),
   ];
 }
 
@@ -1811,19 +1811,19 @@ export function collectKotlinConfigBlockRanges(stripped, masked) {
     ...collectFilteredBlockBodyRanges(
       stripped,
       masked,
-      /\bkotlinOptions\s*\{/g,
+      /\bkotlinOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g,
       isAllowedKotlinOptionsConfigurationBlockStart,
     ),
     ...collectFilteredBlockBodyRanges(
       stripped,
       masked,
-      /\bcompilerOptions\s*\{/g,
+      /\bcompilerOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g,
       isAllowedKotlinOptionsConfigurationBlockStart,
     ),
     ...collectFilteredBlockBodyRanges(
       stripped,
       masked,
-      /\bkotlin\s*\{/g,
+      /\bkotlin(?:\s*\(\s*\)|\s*\()?\s*\{/g,
       isAllowedKotlinConfigurationBlockStart,
     ),
     ...collectKotlinCompileTaskConfigureRanges(stripped, masked),
@@ -1943,13 +1943,13 @@ export function collectQualifiedJavaToolchainBlockDeclarations(stripped, masked)
   /** @type {{ index: number, kind: 'block', body: string }[]} */
   const declarations = [];
 
-  for (const match of scan.matchAll(/\btoolchain\s*\{/g)) {
+  for (const match of scan.matchAll(/\btoolchain(?:\s*\(\s*\)|\s*\()?\s*\{/g)) {
     const blockStart = match.index;
     if (extRanges.some((range) => blockStart >= range.start && blockStart < range.end)) {
       continue;
     }
     const afterToolchain = stripped.slice(blockStart);
-    if (!/^toolchain\s*\{/.test(afterToolchain)) {
+    if (!/^toolchain(?:\s*\(\s*\)|\s*\()?\s*\{/.test(afterToolchain)) {
       continue;
     }
     const receiver = explicitReceiverChainBefore(stripped, blockStart);
@@ -1981,7 +1981,7 @@ export function collectJavaBlockToolchainPropertyChainDeclarations(
   /** @type {{ index: number, kind: 'chain', body: string }[]} */
   const declarations = [];
 
-  for (const javaMatch of scan.matchAll(/\bjava\s*\{/g)) {
+  for (const javaMatch of scan.matchAll(/\bjava(?:\s*\(\s*\)|\s*\()?\s*\{/g)) {
     const javaBlockStart = javaMatch.index;
     if (!isAllowedJavaExtensionBlockStart(stripped, javaMatch.index)) {
       continue;
@@ -2080,7 +2080,7 @@ export function collectJavaExtensionToolchainDeclarations(
   /** @type {{ index: number, kind: 'block', body: string }[]} */
   const declarations = [];
 
-  for (const javaMatch of scan.matchAll(/\bjava\s*\{/g)) {
+  for (const javaMatch of scan.matchAll(/\bjava(?:\s*\(\s*\)|\s*\()?\s*\{/g)) {
     const javaBlockStart = javaMatch.index;
     if (!isAllowedJavaExtensionBlockStart(stripped, javaMatch.index)) {
       continue;
@@ -2094,7 +2094,7 @@ export function collectJavaExtensionToolchainDeclarations(
       continue;
     }
     const javaBodyMasked = maskStringLiterals(javaBody, maskOptions);
-    for (const toolchainMatch of javaBodyMasked.matchAll(/\btoolchain\s*\{/g)) {
+    for (const toolchainMatch of javaBodyMasked.matchAll(/\btoolchain(?:\s*\(\s*\)|\s*\()?\s*\{/g)) {
       const toolchainReceiver = explicitReceiverChainBefore(javaBody, toolchainMatch.index);
       if (toolchainReceiver !== null) {
         continue;
@@ -2183,7 +2183,7 @@ function collectNestedTaskKotlinOptionsRanges(stripped, masked, configureRange) 
   /** @type {{ start: number, end: number, closureParam: string, allowed: boolean }[]} */
   const ranges = [];
 
-  for (const match of bodySlice.matchAll(/\b(kotlinOptions|compilerOptions)\s*\{/g)) {
+  for (const match of bodySlice.matchAll(/\b(kotlinOptions|compilerOptions)(?:\s*\(\s*\)|\s*\()?\s*\{/g)) {
     const optionName = /** @type {'kotlinOptions' | 'compilerOptions'} */ (match[1]);
     const blockStart = configureRange.start + match.index;
     const blockReceiver = explicitReceiverChainBefore(stripped, blockStart);
@@ -2277,13 +2277,13 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
     ...collectFilteredBlockBodyRanges(
       stripped,
       masked,
-      /\bkotlinOptions\s*\{/g,
+      /\bkotlinOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g,
       isAllowedKotlinOptionsConfigurationBlockStart,
     ),
     ...collectFilteredBlockBodyRanges(
       stripped,
       masked,
-      /\bcompilerOptions\s*\{/g,
+      /\bcompilerOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g,
       isAllowedKotlinOptionsConfigurationBlockStart,
     ),
   ];
@@ -2515,21 +2515,24 @@ export function collectJvmToolchainDeclarations(stripped, masked, maskOptions = 
 
   const seenIndices = new Set();
 
-  for (const match of scan.matchAll(JVM_TOOLCHAIN_CALL_MARKER_RE)) {
-    const openParenIndex = match.index + match[0].length - 1;
-    const body = extractBalancedParenContent(stripped, openParenIndex, scan);
-    if (body !== null) {
-      seenIndices.add(match.index);
-      declarations.push({ index: match.index, kind: 'call', body });
-    }
-  }
-
   for (const match of scan.matchAll(JVM_TOOLCHAIN_BLOCK_MARKER_RE)) {
     const openBraceIndex = match.index + match[0].length - 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
       seenIndices.add(match.index);
       declarations.push({ index: match.index, kind: 'block', body });
+    }
+  }
+
+  for (const match of scan.matchAll(JVM_TOOLCHAIN_CALL_MARKER_RE)) {
+    if (seenIndices.has(match.index)) {
+      continue;
+    }
+    const openParenIndex = match.index + match[0].length - 1;
+    const body = extractBalancedParenContent(stripped, openParenIndex, scan);
+    if (body !== null) {
+      seenIndices.add(match.index);
+      declarations.push({ index: match.index, kind: 'call', body });
     }
   }
 
@@ -2728,14 +2731,14 @@ export function collectJvmTargetWrites(stripped, masked) {
     if (
       normReceiver === 'android.kotlinOptions' ||
       normReceiver === 'kotlinOptions' ||
-      enclosing.some((r) => /\bkotlinOptions\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
+      enclosing.some((r) => /\bkotlinOptions(?:\s*\(\s*\)|\s*\()?\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
     ) {
       return 'ext:android.kotlinOptions';
     }
     if (
       normReceiver === 'kotlin.compilerOptions' ||
       normReceiver === 'compilerOptions' ||
-      enclosing.some((r) => /\bcompilerOptions\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
+      enclosing.some((r) => /\bcompilerOptions(?:\s*\(\s*\)|\s*\()?\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
     ) {
       return 'ext:kotlin.compilerOptions';
     }
