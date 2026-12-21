@@ -4072,7 +4072,7 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile, { task ->
 `,
       );
       const valid = checkGradleFile(groovyFile);
-      assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+      assert.equal(valid.ok, true, valid.message);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -4229,7 +4229,7 @@ tasks.named('compileReleaseKotlin') { task ->
 `,
       );
       const valid = checkGradleFile(groovyFile);
-      assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+      assert.equal(valid.ok, true, valid.message);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -4275,7 +4275,7 @@ android { androidExt ->
 `,
       );
       const valid = checkGradleFile(groovyFile);
-      assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+      assert.equal(valid.ok, true, valid.message);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -4445,7 +4445,7 @@ java.getToolchain().getLanguageVersion().set(JavaLanguageVersion.of(21))
 `,
       );
       const valid = checkGradleFile(groovyFile);
-      assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+      assert.equal(valid.ok, true, valid.message);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -4523,7 +4523,7 @@ tasks.withType org.jetbrains.kotlin.gradle.tasks.KotlinCompile, { task ->
 `,
       );
       const valid = checkGradleFile(groovyFile);
-      assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+      assert.equal(valid.ok, true, valid.message);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
