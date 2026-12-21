@@ -1596,6 +1596,8 @@ export function isWriteInCompileOptionsScope(stripped, masked, index) {
  */
 export function filterCompileOptionsScopedWrites(stripped, masked, writes) {
   const compileOptionsRanges = collectCompileOptionsBlockRanges(stripped, masked);
+  const androidRanges = collectAndroidBlockRanges(stripped, masked);
+  const spoofRanges = collectExcludedKotlinSpoofBlockRanges(stripped, masked);
   return writes.filter((write) => {
     const matchingRanges = compileOptionsRanges.filter(
       (range) => write.index >= range.start && write.index < range.end,
@@ -1612,6 +1614,24 @@ export function filterCompileOptionsScopedWrites(stripped, masked, writes) {
     if (matchingRanges.length > 0 && receiver !== null) {
       const innermost = matchingRanges[matchingRanges.length - 1];
       return receiver === innermost.closureParam;
+    }
+    if (
+      receiver !== null &&
+      !spoofRanges.some((range) => write.index >= range.start && write.index < range.end)
+    ) {
+      const matchingAndroid = androidRanges.filter(
+        (range) => write.index >= range.start && write.index < range.end,
+      );
+      if (matchingAndroid.length > 0) {
+        const innermostAndroid = matchingAndroid[matchingAndroid.length - 1];
+        if (
+          receiver === `${innermostAndroid.closureParam}.compileOptions` ||
+          receiver === 'this.compileOptions' ||
+          receiver === 'delegate.compileOptions'
+        ) {
+          return true;
+        }
+      }
     }
     return false;
   });
@@ -1817,20 +1837,49 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
  * @param {string} masked
  * @returns {{ start: number, end: number }[]}
  */
-export function collectKotlinConfigBlockRanges(stripped, masked) {
+function collectKotlinOptionsBlockRanges(stripped, masked) {
+  const androidRanges = collectAndroidBlockRanges(stripped, masked);
+  const kotlinRanges = collectFilteredBlockBodyRanges(
+    stripped,
+    masked,
+    /\bkotlin(?:\s*\(\s*\)|\s*\()?\s*\{/g,
+    isAllowedKotlinConfigurationBlockStart,
+  );
+  const enclosingParents = [...androidRanges, ...kotlinRanges];
+  const allowOptionsBlockStart = (text, index) => {
+    if (isAllowedKotlinOptionsConfigurationBlockStart(text, index)) {
+      return true;
+    }
+    const receiver = explicitReceiverChainBefore(text, index);
+    if (receiver === null) {
+      return true;
+    }
+    const matchingParents = enclosingParents.filter(
+      (range) => index >= range.start && index < range.end,
+    );
+    return matchingParents.some(
+      (range) => receiver === range.closureParam || receiver === 'this' || receiver === 'delegate',
+    );
+  };
   return [
     ...collectFilteredBlockBodyRanges(
       stripped,
       masked,
       /\bkotlinOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g,
-      isAllowedKotlinOptionsConfigurationBlockStart,
+      allowOptionsBlockStart,
     ),
     ...collectFilteredBlockBodyRanges(
       stripped,
       masked,
       /\bcompilerOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g,
-      isAllowedKotlinOptionsConfigurationBlockStart,
+      allowOptionsBlockStart,
     ),
+  ];
+}
+
+export function collectKotlinConfigBlockRanges(stripped, masked) {
+  return [
+    ...collectKotlinOptionsBlockRanges(stripped, masked),
     ...collectFilteredBlockBodyRanges(
       stripped,
       masked,
@@ -2296,26 +2345,34 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
   if (isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS)) {
     return true;
   }
-  const optionsRanges = [
-    ...collectFilteredBlockBodyRanges(
-      stripped,
-      masked,
-      /\bkotlinOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g,
-      isAllowedKotlinOptionsConfigurationBlockStart,
-    ),
-    ...collectFilteredBlockBodyRanges(
-      stripped,
-      masked,
-      /\bcompilerOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g,
-      isAllowedKotlinOptionsConfigurationBlockStart,
-    ),
-  ];
+  const optionsRanges = collectKotlinOptionsBlockRanges(stripped, masked);
   const matchingOptions = optionsRanges.filter(
     (range) => writeIndex >= range.start && writeIndex < range.end,
   );
   if (matchingOptions.length > 0) {
     const innermost = matchingOptions[matchingOptions.length - 1];
     if (receiver === innermost.closureParam) {
+      return true;
+    }
+  }
+  const enclosingParents = [
+    ...collectAndroidBlockRanges(stripped, masked),
+    ...collectFilteredBlockBodyRanges(
+      stripped,
+      masked,
+      /\bkotlin(?:\s*\(\s*\)|\s*\()?\s*\{/g,
+      isAllowedKotlinConfigurationBlockStart,
+    ),
+  ].filter((range) => writeIndex >= range.start && writeIndex < range.end);
+  for (const parent of enclosingParents) {
+    if (
+      receiver === `${parent.closureParam}.kotlinOptions` ||
+      receiver === `${parent.closureParam}.compilerOptions` ||
+      receiver === 'this.kotlinOptions' ||
+      receiver === 'this.compilerOptions' ||
+      receiver === 'delegate.kotlinOptions' ||
+      receiver === 'delegate.compilerOptions'
+    ) {
       return true;
     }
   }

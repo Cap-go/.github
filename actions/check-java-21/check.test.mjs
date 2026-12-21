@@ -3411,6 +3411,51 @@ android { androidExt ->
       false,
     );
   });
+
+  it('catches conflicting direct compileOptions, kotlinOptions, and compilerOptions writes through enclosing closure parameters', () => {
+    const androidExtDirectCompileOptions = `${JAVA_21_COMPILE}
+android { androidExt ->
+  androidExt.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
+  androidExt.compileOptions.targetCompatibility = JavaVersion.VERSION_17
+}
+`;
+    assert.equal(
+      validateGradleContent(androidExtDirectCompileOptions, 'android/build.gradle', { hasKotlinSources: false }).ok,
+      false,
+    );
+
+    const androidExtDirectKotlinOptions = `${JAVA_21_COMPILE}
+android { androidExt ->
+  androidExt.kotlinOptions.jvmTarget = '17'
+}
+`;
+    assert.equal(
+      validateGradleContent(androidExtDirectKotlinOptions, 'android/build.gradle', { hasKotlinSources: true }).ok,
+      false,
+    );
+
+    const androidExtBlockKotlinOptions = `${JAVA_21_COMPILE}
+android { androidExt ->
+  androidExt.kotlinOptions {
+    jvmTarget = '17'
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(androidExtBlockKotlinOptions, 'android/build.gradle', { hasKotlinSources: true }).ok,
+      false,
+    );
+
+    const kotlinExtDirectCompilerOptions = `${JAVA_21_COMPILE}
+kotlin { kotlinExt ->
+  kotlinExt.compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+}
+`;
+    assert.equal(
+      validateGradleContent(kotlinExtDirectCompilerOptions, 'android/build.gradle', { hasKotlinSources: true }).ok,
+      false,
+    );
+  });
 });
 
 describe('checkGradleFile', () => {
