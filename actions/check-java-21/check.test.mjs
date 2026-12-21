@@ -380,4 +380,29 @@ android {
       },
     );
   });
+
+  it('rejects variable-held Java toolchain languageVersion inside toolchain block', () => {
+    withTempGradle(
+      'build.gradle.kts',
+      `
+val myJdk = JavaLanguageVersion.of(17)
+java {
+  toolchain {
+    languageVersion.set(myJdk)
+  }
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /toolchain/);
+      },
+    );
+  });
 });

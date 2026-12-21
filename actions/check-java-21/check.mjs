@@ -146,6 +146,34 @@ function collectPropertyValues(text, prop) {
 }
 
 /**
+ * Extract the bodies of named brace blocks like `toolchain { ... }`.
+ * @param {string} text
+ * @param {string} blockName
+ * @returns {string[]}
+ */
+function extractBlockBodies(text, blockName) {
+  const bodies = [];
+  const re = new RegExp(`\\b${blockName}\\s*\\{`, 'g');
+  for (const match of text.matchAll(re)) {
+    const start = (match.index ?? 0) + match[0].length;
+    if (isInsideStringLiteral(text, match.index ?? 0)) {
+      continue;
+    }
+    let depth = 1;
+    let i = start;
+    while (i < text.length && depth > 0) {
+      if (text[i] === '{') depth += 1;
+      else if (text[i] === '}') depth -= 1;
+      i += 1;
+    }
+    if (depth === 0) {
+      bodies.push(text.slice(start, i - 1));
+    }
+  }
+  return bodies;
+}
+
+/**
  * Extract arguments from jvmToolchain(...) calls and JDK toolchain languageVersion settings.
  * @param {string} text
  * @returns {string[]}
@@ -161,8 +189,13 @@ function collectToolchainValues(text) {
       values.push(raw);
     }
   }
+  for (const body of extractBlockBodies(text, 'toolchain')) {
+    for (const value of collectPropertyValues(body, 'languageVersion')) {
+      values.push(value);
+    }
+  }
   for (const value of collectPropertyValues(text, 'languageVersion')) {
-    if (/^JavaLanguageVersion\b/.test(value)) {
+    if (/^JavaLanguageVersion\b/.test(value) && !values.includes(value)) {
       values.push(value);
     }
   }
