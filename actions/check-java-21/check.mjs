@@ -862,10 +862,18 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
 }
 
 /**
- * @param {string} stripped
- * @param {number} index
- * @returns {boolean}
+ * @param {string} before text before a property name at end of a dotted receiver chain
+ * @returns {string}
  */
+export function normalizeDottedReceiverPrefix(before) {
+  return before
+    .replace(/[ \t\r\n]+\?\./g, '?.')
+    .replace(/\?\.[ \t\r\n]+/g, '?.')
+    .replace(/[ \t\r\n]+\./g, '.')
+    .replace(/\.[ \t\r\n]+/g, '.')
+    .replace(/[ \t\r\n]+$/g, '');
+}
+
 /**
  * @param {string} stripped
  * @param {number} index
@@ -873,7 +881,7 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
  * @returns {boolean}
  */
 export function hasDottedReceiverBefore(stripped, index, receiverWithDot) {
-  const before = stripped.slice(0, index).replace(/[ \t]+$/g, '');
+  const before = normalizeDottedReceiverPrefix(stripped.slice(0, index));
   const escaped = receiverWithDot.replace(/\./g, '\\.');
   return new RegExp(String.raw`(?:^|[^\w.])(?:[\w]+\.)*${escaped}$`).test(before);
 }

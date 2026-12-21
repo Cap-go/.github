@@ -148,6 +148,88 @@ ext {
   });
 });
 
+describe('multiline dotted qualified receivers', () => {
+  const java21CompileBlock = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+
+  it('fails android.compileOptions newline then sourceCompatibility VERSION_17', () => {
+    const content = `${java21CompileBlock}
+android.compileOptions.
+sourceCompatibility = JavaVersion.VERSION_17
+android.compileOptions.targetCompatibility = JavaVersion.VERSION_21
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('fails android.compileOptions newline dot sourceCompatibility VERSION_17', () => {
+    const content = `${java21CompileBlock}
+android.compileOptions
+.sourceCompatibility = JavaVersion.VERSION_17
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes multiline qualified android.compileOptions sourceCompatibility VERSION_21', () => {
+    const content = `
+android {
+  compileOptions {
+  }
+}
+android.compileOptions.
+sourceCompatibility = JavaVersion.VERSION_21
+android.compileOptions.
+targetCompatibility = JavaVersion.VERSION_21
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails jvmToolchain 21 with multiline kotlinOptions jvmTarget 17 dot break', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+kotlinOptions.
+jvmTarget = "17"
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('fails jvmToolchain 21 with multiline kotlinOptions newline dot jvmTarget 17', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+kotlinOptions
+.jvmTarget = "17"
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+});
+
 describe('compileOptions scoped compatibility writes', () => {
   it('fails when Java 21 compat is only in ext extra properties', () => {
     const content = `
