@@ -450,6 +450,19 @@ function skipHorizontalWhitespace(stripped, index) {
  * @param {number} index
  * @returns {number}
  */
+function skipAllWhitespace(stripped, index) {
+  let i = index;
+  while (i < stripped.length && /\s/.test(stripped[i])) {
+    i += 1;
+  }
+  return i;
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @returns {number}
+ */
 function skipPluginArgumentWhitespace(stripped, index) {
   let i = index;
   while (i < stripped.length && /[ \t\r\n]/.test(stripped[i])) {
@@ -1277,11 +1290,8 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
     if (!insideAndroidBlock && !qualifiedAndroidCompileOptions) {
       continue;
     }
-    if (insideAndroidBlock) {
-      const blockReceiver = explicitReceiverChainBefore(stripped, blockStart);
-      if (blockReceiver !== null) {
-        continue;
-      }
+    if (!isAllowedCompileOptionsConfigurationReceiver(stripped, blockStart)) {
+      continue;
     }
     if (spoofRanges.some((range) => blockStart >= range.start && blockStart < range.end)) {
       continue;
@@ -1444,6 +1454,25 @@ export function hasCompileOptionsReceiverBefore(stripped, index) {
 
 /**
  * @param {string} stripped
+ * @param {number} compileOptionsBlockStart
+ * @returns {boolean}
+ */
+export function isAllowedCompileOptionsConfigurationReceiver(stripped, compileOptionsBlockStart) {
+  const receiver = explicitReceiverChainBefore(stripped, compileOptionsBlockStart);
+  if (receiver === null) {
+    return true;
+  }
+  const afterCompileOptions = stripped.slice(compileOptionsBlockStart);
+  return (
+    (hasDottedReceiverBefore(stripped, compileOptionsBlockStart, 'android.') &&
+      /^compileOptions\s*\{/.test(afterCompileOptions)) ||
+    (hasDottedReceiverBefore(stripped, compileOptionsBlockStart, 'project.android.') &&
+      /^compileOptions\s*\{/.test(afterCompileOptions))
+  );
+}
+
+/**
+ * @param {string} stripped
  * @param {string} masked
  * @param {number} index
  * @returns {boolean}
@@ -1532,10 +1561,26 @@ function collectFilteredBlockBodyRanges(stripped, masked, blockOpenRe, allowBloc
  * @returns {string}
  */
 function parseKotlinCompileClosureParameter(stripped, bodyContentStart) {
-  const pos = skipHorizontalWhitespace(stripped, bodyContentStart);
+  const pos = skipAllWhitespace(stripped, bodyContentStart);
   const slice = stripped.slice(pos, pos + 200);
   const explicit = slice.match(/^([A-Za-z_][\w]*)\s*->/);
   return explicit ? explicit[1] : 'it';
+}
+
+/**
+ * @param {string} masked
+ * @param {number} writeIndex
+ * @param {{ start: number, end: number }} configureRange
+ * @param {'kotlinOptions' | 'compilerOptions'} name
+ * @returns {boolean}
+ */
+function isKotlinJvmTargetImplicitReceiverShadowed(masked, writeIndex, configureRange, name) {
+  const prefix = masked.slice(configureRange.start, writeIndex);
+  const shadowDecl = new RegExp(
+    String.raw`(?:^|[\n;{}])\s*(?:def|val|var)\s+${createIdentifierBoundaryPattern(name)}\b`,
+    'g',
+  );
+  return shadowDecl.test(prefix);
 }
 
 /**
@@ -1980,12 +2025,26 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
       return true;
     }
     const param = insideConfigure.closureParam;
-    return (
-      receiver === `${param}.kotlinOptions` ||
-      receiver === `${param}.compilerOptions` ||
-      receiver === 'kotlinOptions' ||
-      receiver === 'compilerOptions'
-    );
+    if (receiver === `${param}.kotlinOptions` || receiver === `${param}.compilerOptions`) {
+      return true;
+    }
+    if (receiver === 'kotlinOptions') {
+      return !isKotlinJvmTargetImplicitReceiverShadowed(
+        masked,
+        writeIndex,
+        insideConfigure,
+        'kotlinOptions',
+      );
+    }
+    if (receiver === 'compilerOptions') {
+      return !isKotlinJvmTargetImplicitReceiverShadowed(
+        masked,
+        writeIndex,
+        insideConfigure,
+        'compilerOptions',
+      );
+    }
+    return false;
   }
   if (receiver === null) {
     return true;
