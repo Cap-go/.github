@@ -2429,7 +2429,7 @@ function collectKotlinOptionsBlockRanges(stripped, masked) {
     ...collectTypedExtensionBlockRanges(
       stripped,
       masked,
-      /\b(?:Kotlin(?:Android|Jvm)?ProjectExtension|KotlinBaseExtension)\b/,
+      /\b(?:Kotlin(?:Android|Jvm|Multiplatform)?ProjectExtension|KotlinMultiplatformExtension|KotlinBaseExtension)\b/,
       /^(['"])kotlin\1(?:\s*,|\s*$)/,
     ),
   ];
@@ -2473,6 +2473,12 @@ export function collectKotlinConfigBlockRanges(stripped, masked) {
       masked,
       /\bkotlin(?:\s*\(\s*\)|\s*\()?\s*\{/g,
       isAllowedKotlinConfigurationBlockStart,
+    ),
+    ...collectTypedExtensionBlockRanges(
+      stripped,
+      masked,
+      /\b(?:Kotlin(?:Android|Jvm|Multiplatform)?ProjectExtension|KotlinMultiplatformExtension|KotlinBaseExtension)\b/,
+      /^(['"])kotlin\1(?:\s*,|\s*$)/,
     ),
     ...collectKotlinCompileTaskConfigureRanges(stripped, masked),
   ];

@@ -5082,4 +5082,97 @@ tasks.getByName('compileReleaseKotlin').compilerOptions.jvmTarget.set(org.jetbra
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('collects jvmToolchain calls inside typed and named Kotlin extension configuration blocks', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-java-21-'));
+    try {
+      const ktsFile = path.join(dir, 'build.gradle.kts');
+      fs.writeFileSync(
+        ktsFile,
+        `
+plugins {
+  id("com.android.library")
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension> {
+  jvmToolchain(17)
+}
+`,
+      );
+      assert.equal(checkGradleFile(ktsFile).ok, false);
+
+      fs.writeFileSync(
+        ktsFile,
+        `
+plugins {
+  id("com.android.library")
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+configure<KotlinAndroidProjectExtension> {
+  jvmToolchain(17)
+}
+`,
+      );
+      assert.equal(checkGradleFile(ktsFile).ok, false);
+
+      const groovyFile = path.join(dir, 'build.gradle');
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+extensions.configure('kotlin') { kotlinExt ->
+  kotlinExt.jvmToolchain(17)
+}
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        ktsFile,
+        `
+plugins {
+  id("com.android.library")
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension> {
+  jvmToolchain(21)
+}
+`,
+      );
+      const valid = checkGradleFile(ktsFile);
+      assert.equal(valid.ok, true, JSON.stringify(valid));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
