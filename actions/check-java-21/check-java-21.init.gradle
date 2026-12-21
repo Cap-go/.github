@@ -10,6 +10,7 @@ gradle.rootProject { rootProj ->
 
         doLast {
             def errors = []
+            def runnerMajor = JavaVersion.current().majorVersion.toInteger()
 
             def isJava21Version = { value ->
                 if (value == null) {
@@ -90,6 +91,12 @@ gradle.rootProject { rootProj ->
                             errors << "${task.path}: options.release is ${releaseVersion} (expected 21)"
                         }
                     }
+                    if (task.javaCompiler?.isPresent()) {
+                        def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
+                        if (compilerVersion != 21 && (compilerVersion < 21 || compilerVersion != runnerMajor)) {
+                            errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} (expected 21)"
+                        }
+                    }
                 }
 
                 def hasKotlin = proj.plugins.hasPlugin("org.jetbrains.kotlin.android") ||
@@ -97,7 +104,7 @@ gradle.rootProject { rootProj ->
                     proj.extensions.findByName("kotlin") != null
                 def kotlinTasks = proj.tasks.findAll { task ->
                     def name = task.class.name
-                    name.contains("KotlinCompile") || name.contains("KotlinJvmCompile")
+                    (name.contains("KotlinCompile") || name.contains("KotlinJvmCompile")) && !name.contains("KotlinCompileCommon")
                 }
 
                 if (hasKotlin && kotlinTasks.isEmpty()) {
@@ -118,6 +125,15 @@ gradle.rootProject { rootProj ->
                     }
                     if (target != "21") {
                         errors << "${task.path}: Kotlin jvmTarget is ${target} (expected 21)"
+                    }
+                    if (task.hasProperty("kotlinJavaToolchain") &&
+                        task.kotlinJavaToolchain != null &&
+                        task.kotlinJavaToolchain.hasProperty("javaVersion") &&
+                        task.kotlinJavaToolchain.javaVersion?.isPresent()) {
+                        def ktJdk = JavaVersion.toVersion(task.kotlinJavaToolchain.javaVersion.get()).majorVersion.toInteger()
+                        if (ktJdk != 21 && (ktJdk < 21 || ktJdk != runnerMajor)) {
+                            errors << "${task.path}: Kotlin kotlinJavaToolchain javaVersion is ${ktJdk} (expected 21)"
+                        }
                     }
                 }
             }
