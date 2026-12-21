@@ -1562,9 +1562,17 @@ function collectFilteredBlockBodyRanges(stripped, masked, blockOpenRe, allowBloc
  */
 function parseKotlinCompileClosureParameter(stripped, bodyContentStart) {
   const pos = skipAllWhitespace(stripped, bodyContentStart);
-  const slice = stripped.slice(pos, pos + 200);
-  const explicit = slice.match(/^([A-Za-z_][\w]*)\s*->/);
-  return explicit ? explicit[1] : 'it';
+  const slice = stripped.slice(pos, pos + 240);
+  const groovyParam = slice.match(
+    /^(?:final\s+)?(?:[A-Za-z_][\w$.]*(?:<[^>{};=()]*>)?\s+)?([A-Za-z_][\w]*)\s*->/,
+  );
+  if (groovyParam) {
+    return groovyParam[1];
+  }
+  const kotlinParam = slice.match(
+    /^([A-Za-z_][\w]*)\s*:\s*[A-Za-z_][\w$.]*(?:<[^>{};=()]*>)?\s*->/,
+  );
+  return kotlinParam ? kotlinParam[1] : 'it';
 }
 
 /**
