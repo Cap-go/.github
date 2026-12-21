@@ -1,0 +1,15 @@
+name: Check Java 21
+description: Enforces Java 21 compile options in android/build.gradle for Capacitor plugins.
+inputs:
+  gradle-path:
+    description: Path to the Android build.gradle file relative to the repository root.
+    required: false
+    default: android/build.gradle
+runs:
+  using: composite
+  steps:
+    - name: Validate Java 21 in Android Gradle config
+      shell: bash
+      env:
+        GRADLE_PATH: ${{ inputs.gradle-path }}
+      run: node "${{ github.action_path }}/check.mjs"

@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+import { checkGradleFile, validateGradleContent } from './check.mjs';
+
+const JAVA_21_COMPILE = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+
+describe('validateGradleContent', () => {
+  it('passes valid Java-only build.gradle with JavaVersion.VERSION_21', () => {
+    const result = validateGradleContent(JAVA_21_COMPILE);
+    assert.equal(result.ok, true);
+  });
+
+  it('passes with Groovy assignment syntax', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails when compileOptions is missing', () => {
+    const content = `
+android {
+  defaultConfig {
+    minSdkVersion 23
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /compileOptions/);
+  });
+
+  it('fails when JavaVersion.VERSION_17 is used', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /sourceCompatibility/);
+  });
+
+  it('fails when compatibility lines exist only in comments', () => {
+    const content = `
+android {
+  compileOptions {
+    // sourceCompatibility JavaVersion.VERSION_21
+    /* targetCompatibility JavaVersion.VERSION_21 */
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+  });
+
+  it('fails Kotlin plugin with jvmTarget 17', () => {
+    const content = `
+plugins {
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
+  for (const snippet of [
+    "jvmTarget = '21'",
+    'jvmTarget = "21"',
+    'jvmTarget.set(JvmTarget.JVM_21)',
+    'JvmTarget.JVM_21',
+    'jvmToolchain(21)',
+  ]) {
+    it(`passes Kotlin with ${snippet}`, () => {
+      const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    ${snippet}
+  }
+}
+`;
+      const result = validateGradleContent(content);
+      assert.equal(result.ok, true, result.ok === false ? result.message : '');
+    });
+  }
+});
+
+describe('checkGradleFile', () => {
+  it('fails when gradle file is missing', () => {
+    const result = checkGradleFile(path.join(os.tmpdir(), `missing-${Date.now()}.gradle`));
+    assert.equal(result.ok, false);
+    assert.match(result.message, /not found/i);
+  });
+
+  it('reads file from disk', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-java-21-'));
+    const file = path.join(dir, 'build.gradle');
+    fs.writeFileSync(file, JAVA_21_COMPILE);
+    assert.equal(checkGradleFile(file).ok, true);
+    fs.rmSync(dir, { recursive: true });
+  });
+});
