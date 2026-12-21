@@ -3357,6 +3357,60 @@ kotlin {
       true,
     );
   });
+
+  it('resolves enclosing java and android closure parameters for toolchain and compileOptions', () => {
+    const javaExtToolchainBlock = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.set(JavaLanguageVersion.of(21))
+  }
+}
+java { javaExt ->
+  javaExt.toolchain {
+    languageVersion.set(JavaLanguageVersion.of(17))
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(javaExtToolchainBlock, 'android/build.gradle', { hasKotlinSources: false }).ok,
+      false,
+    );
+
+    const javaExtToolchainChain = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java { javaExt ->
+  javaExt.toolchain.languageVersion.set(JavaLanguageVersion.of(17))
+}
+`;
+    assert.equal(
+      validateGradleContent(javaExtToolchainChain, 'android/build.gradle', { hasKotlinSources: false }).ok,
+      false,
+    );
+
+    const androidExtCompileOptions = `
+android { androidExt ->
+  androidExt.compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(androidExtCompileOptions, 'android/build.gradle', { hasKotlinSources: false }).ok,
+      false,
+    );
+  });
 });
 
 describe('checkGradleFile', () => {

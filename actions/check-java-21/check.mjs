@@ -1370,9 +1370,10 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
 
   for (const match of scan.matchAll(/\bcompileOptions(?:\s*\(\s*\)|\s*\()?\s*\{/g)) {
     const blockStart = match.index;
-    const insideAndroidBlock = androidRanges.some(
+    const matchingAndroidRanges = androidRanges.filter(
       (range) => blockStart >= range.start && blockStart < range.end,
     );
+    const insideAndroidBlock = matchingAndroidRanges.length > 0;
     const afterCompileOptions = stripped.slice(blockStart);
     const qualifiedAndroidCompileOptions =
       (hasDottedReceiverBefore(stripped, blockStart, 'android.') &&
@@ -1382,7 +1383,17 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
     if (!insideAndroidBlock && !qualifiedAndroidCompileOptions) {
       continue;
     }
-    if (!isAllowedCompileOptionsConfigurationReceiver(stripped, blockStart)) {
+    const blockReceiver = explicitReceiverChainBefore(stripped, blockStart);
+    const matchesAndroidClosureParam =
+      insideAndroidBlock &&
+      blockReceiver !== null &&
+      (blockReceiver === matchingAndroidRanges[matchingAndroidRanges.length - 1].closureParam ||
+        blockReceiver === 'this' ||
+        blockReceiver === 'delegate');
+    if (
+      !matchesAndroidClosureParam &&
+      !isAllowedCompileOptionsConfigurationReceiver(stripped, blockStart)
+    ) {
       continue;
     }
     if (spoofRanges.some((range) => blockStart >= range.start && blockStart < range.end)) {
@@ -1996,13 +2007,19 @@ export function collectJavaBlockToolchainPropertyChainDeclarations(
     }
     const javaBodyStart = javaOpenBrace + 1;
     const javaBodyMasked = maskStringLiterals(javaBody, maskOptions);
+    const javaClosureParam = parseKotlinCompileClosureParameter(javaBody, 0);
     const nestedExtRanges = collectBlockBodyRanges(javaBody, javaBodyMasked, /\bext\s*\{/g);
     const filterBlockChainWrite = (write) => {
       if (indexInsideRanges(write.index, nestedExtRanges)) {
         return false;
       }
       const receiver = explicitReceiverChainBefore(javaBody, write.index);
-      return receiver === JAVA_BLOCK_TOOLCHAIN_PROPERTY_CHAIN_RECEIVER;
+      return (
+        receiver === JAVA_BLOCK_TOOLCHAIN_PROPERTY_CHAIN_RECEIVER ||
+        receiver === `${javaClosureParam}.${JAVA_BLOCK_TOOLCHAIN_PROPERTY_CHAIN_RECEIVER}` ||
+        receiver === `this.${JAVA_BLOCK_TOOLCHAIN_PROPERTY_CHAIN_RECEIVER}` ||
+        receiver === `delegate.${JAVA_BLOCK_TOOLCHAIN_PROPERTY_CHAIN_RECEIVER}`
+      );
     };
     const explicitWrites = [
       ...collectIdentifierAssignmentWrites(javaBody, 'languageVersion', javaBodyMasked),
@@ -2094,9 +2111,15 @@ export function collectJavaExtensionToolchainDeclarations(
       continue;
     }
     const javaBodyMasked = maskStringLiterals(javaBody, maskOptions);
+    const javaClosureParam = parseKotlinCompileClosureParameter(javaBody, 0);
     for (const toolchainMatch of javaBodyMasked.matchAll(/\btoolchain(?:\s*\(\s*\)|\s*\()?\s*\{/g)) {
       const toolchainReceiver = explicitReceiverChainBefore(javaBody, toolchainMatch.index);
-      if (toolchainReceiver !== null) {
+      if (
+        toolchainReceiver !== null &&
+        toolchainReceiver !== javaClosureParam &&
+        toolchainReceiver !== 'this' &&
+        toolchainReceiver !== 'delegate'
+      ) {
         continue;
       }
       const toolchainOpenBrace = toolchainMatch.index + toolchainMatch[0].length - 1;
