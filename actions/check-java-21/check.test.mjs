@@ -3030,6 +3030,25 @@ kotlin { jvmToolchain 17; compilerOptions { jvmTarget.set(JvmTarget.JVM_21) } }
     assert.equal(result.ok, false);
     assert.match(result.message, /toolchain/i);
   });
+
+  it('keeps compact adjacent tasks.named blocks distinct for jvmTarget convention checks', () => {
+    const gradle = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+tasks.named<KotlinCompile>("compileDebugKotlin"){compilerOptions{jvmTarget.set(JvmTarget.JVM_21)}}
+tasks.named<KotlinCompile>("compileReleaseKotlin"){compilerOptions{jvmTarget.convention(JvmTarget.JVM_17)}}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget/i);
+  });
 });
 
 describe('checkGradleFile', () => {

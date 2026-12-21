@@ -2631,8 +2631,32 @@ export function collectJvmTargetWrites(stripped, masked) {
       .filter((range) => write.index >= range.start && write.index < range.end)
       .sort((a, b) => (b.end - b.start) - (a.end - a.start));
 
+    const headerScan = masked ?? maskStringLiterals(stripped);
+    const blockHeaderBefore = (rangeStart) => {
+      const minPos = Math.max(0, rangeStart - 300);
+      let parenDepth = 0;
+      let bracketDepth = 0;
+      let headerStart = minPos;
+      for (let pos = rangeStart - 2; pos >= minPos; pos -= 1) {
+        const ch = headerScan[pos];
+        if (ch === ')') {
+          parenDepth += 1;
+        } else if (ch === '(') {
+          parenDepth = Math.max(0, parenDepth - 1);
+        } else if (ch === ']') {
+          bracketDepth += 1;
+        } else if (ch === '[') {
+          bracketDepth = Math.max(0, bracketDepth - 1);
+        } else if (parenDepth === 0 && bracketDepth === 0 && (ch === '}' || ch === ';' || ch === '{')) {
+          headerStart = pos + 1;
+          break;
+        }
+      }
+      return stripped.slice(headerStart, rangeStart);
+    };
+
     for (const range of enclosing) {
-      const header = stripped.slice(Math.max(0, range.start - 160), range.start);
+      const header = blockHeaderBefore(range.start);
       const namedTask = header.match(/\btasks\s*\??\.\s*(?:named|register)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/);
       if (namedTask) {
         return `task:named:${namedTask[2]}`;
