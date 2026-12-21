@@ -1432,9 +1432,15 @@ function collectTypedExtensionBlockOpenBraces(stripped, scan, typeRegex, nameReg
   const matchesTarget = (rawArgs, maskedArgs) =>
     typeRegex.test(maskedArgs) || (nameRegex !== null && nameRegex.test(rawArgs.trim()));
 
-  for (const match of scan.matchAll(/\b(configure|getByType|findByType|getByName|findByName)\s*(<|\()/g)) {
+  for (const match of scan.matchAll(/\b(configure|the|getByType|findByType|getByName|findByName)\s*(<|\()/g)) {
+    const method = match[1];
+    const delim = match[2];
     const receiver = explicitReceiverChainBefore(stripped, match.index);
-    if (receiver !== 'extensions' && receiver !== 'project.extensions') {
+    const isExtensionsReceiver = receiver === 'extensions' || receiver === 'project.extensions';
+    const isProjectTypedHelper =
+      (receiver === null || receiver === 'project') &&
+      ((method === 'configure' && delim === '<') || method === 'the');
+    if (!isExtensionsReceiver && !isProjectTypedHelper) {
       continue;
     }
     const delimIndex = match.index + match[0].length - 1;
