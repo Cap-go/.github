@@ -1759,14 +1759,43 @@ function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex, sca
   if (stripped[pos] === '{') {
     return pos;
   }
-  const dotPos = skipAllWhitespace(stripped, pos);
-  if (stripped[dotPos] === '.' || (stripped[dotPos] === '?' && stripped[dotPos + 1] === '.')) {
-    const methodMatch = stripped.slice(dotPos).match(/^\??\.\s*(?:configureEach|configure|all)(?:\s*\(\s*\)|\s*\()?\s*\{/);
+  while (true) {
+    const dotPos = skipAllWhitespace(stripped, pos);
+    if (!(stripped[dotPos] === '.' || (stripped[dotPos] === '?' && stripped[dotPos + 1] === '.'))) {
+      return -1;
+    }
+    const tail = stripped.slice(dotPos);
+    const methodMatch = tail.match(/^\??\.\s*(?:configureEach|configure|all)(?:\s*\(\s*\)|\s*\()?\s*\{/);
     if (methodMatch) {
       return dotPos + methodMatch[0].length - 1;
     }
+    const filterMatch = tail.match(/^\??\.\s*matching\b/);
+    if (!filterMatch) {
+      return -1;
+    }
+    pos = skipAllWhitespace(stripped, dotPos + filterMatch[0].length);
+    let advanced = false;
+    if (stripped[pos] === '(') {
+      const args = extractBalancedParenContent(stripped, pos, scan);
+      if (args === null) {
+        return -1;
+      }
+      pos += args.length + 2;
+      advanced = true;
+      pos = skipHorizontalWhitespace(stripped, pos);
+    }
+    if (stripped[pos] === '{') {
+      const body = extractBalancedBraceContent(stripped, pos, scan);
+      if (body === null) {
+        return -1;
+      }
+      pos += body.length + 2;
+      advanced = true;
+    }
+    if (!advanced) {
+      return -1;
+    }
   }
-  return -1;
 }
 
 /**
