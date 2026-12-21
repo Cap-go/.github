@@ -109,6 +109,57 @@ targetCompatibility = JavaVersion.VERSION_21`;
   });
 });
 
+describe('comparison operators are not assignment writes', () => {
+  it('passes with assert android.compileOptions.sourceCompatibility == VERSION_21', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+assert android.compileOptions.sourceCompatibility == JavaVersion.VERSION_21
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes with if sourceCompatibility != VERSION_17', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+if (sourceCompatibility != JavaVersion.VERSION_17) {
+  println 'ok'
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes with assert jvmTarget == "21" alongside kotlin Java 21 config', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+assert jvmTarget == "21"
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+});
+
 describe('validateGradleContent', () => {
   it('passes valid Java-only build.gradle with JavaVersion.VERSION_21', () => {
     const result = validateGradleContent(JAVA_21_COMPILE);

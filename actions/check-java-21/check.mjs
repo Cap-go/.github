@@ -20,7 +20,36 @@ const KOTLIN_VERSION_CATALOG_ALIAS_RE =
 const KOTLIN_BLOCK_RE = /\bkotlin\s*\{/;
 const KOTLIN_OPTIONS_RE = /\bkotlinOptions\b|\bcompilerOptions\b/;
 
-const ASSIGNMENT_HEADER_RE = /(?:[ \t]*=\s*|[ \t]+)/;
+const COMPARISON_OPERATOR_PREFIX_RE = /^(?:===|!==|==|!=|<=|>=)/;
+
+/**
+ * @param {string} after text immediately following a matched identifier
+ * @returns {string | null}
+ */
+export function matchAssignmentSeparator(after) {
+  const equalsAssign = after.match(/^[ \t]*=(?![=<>!])\s*/);
+  if (equalsAssign) {
+    return equalsAssign[0];
+  }
+
+  const whitespace = after.match(/^[ \t]+/);
+  if (!whitespace) {
+    return null;
+  }
+
+  const rest = after.slice(whitespace[0].length).trimStart();
+  if (COMPARISON_OPERATOR_PREFIX_RE.test(rest)) {
+    return null;
+  }
+  if (/^</.test(rest) && !/^<=/.test(rest)) {
+    return null;
+  }
+  if (/^>/.test(rest) && !/^>=/.test(rest)) {
+    return null;
+  }
+
+  return whitespace[0];
+}
 
 const TRAILING_CONTINUATION_RE =
   /(?:\?\?|\?:|\?\.|&&|\|\||->|\+\+|--|[+\-*/%?=:.])\s*$/;
@@ -173,12 +202,12 @@ export function collectIdentifierAssignmentWrites(stripped, identifier) {
 
   for (const match of stripped.matchAll(header)) {
     const after = stripped.slice(match.index + match[0].length);
-    const separator = after.match(ASSIGNMENT_HEADER_RE);
-    if (!separator || separator.index !== 0) {
+    const separator = matchAssignmentSeparator(after);
+    if (!separator) {
       continue;
     }
 
-    const rhsStart = match.index + match[0].length + separator[0].length;
+    const rhsStart = match.index + match[0].length + separator.length;
     const expression = normalizeExpression(extractAssignmentRhs(stripped, rhsStart));
     writes.push({ index: match.index, expression });
   }
