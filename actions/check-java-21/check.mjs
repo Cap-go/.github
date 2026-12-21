@@ -1715,7 +1715,7 @@ function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex, sca
   }
   const dotPos = skipAllWhitespace(stripped, pos);
   if (stripped[dotPos] === '.') {
-    const methodMatch = stripped.slice(dotPos).match(/^\.(?:configureEach|configure|all)\s*\{/);
+    const methodMatch = stripped.slice(dotPos).match(/^\.(?:configureEach|configure|all)(?:\s*\(\s*\)|\s*\()?\s*\{/);
     if (methodMatch) {
       return dotPos + methodMatch[0].length - 1;
     }

@@ -3130,6 +3130,42 @@ java {
     const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: false });
     assert.equal(result.ok, true);
   });
+
+  it('rejects KotlinCompile configureEach() with empty parens or parenthesized closure lowering jvmTarget', () => {
+    const gradleEmptyParens = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach() { task ->
+  task.kotlinOptions.jvmTarget = '17'
+}
+`;
+    const res1 = validateGradleContent(gradleEmptyParens, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(res1.ok, false);
+
+    const gradleParenClosure = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach({ task ->
+  task.kotlinOptions.jvmTarget = '17'
+})
+`;
+    const res2 = validateGradleContent(gradleParenClosure, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(res2.ok, false);
+  });
 });
 
 describe('checkGradleFile', () => {
