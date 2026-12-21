@@ -1904,7 +1904,7 @@ function isAllowedTaskSelectionReceiver(stripped, index, taskContainerRanges) {
 
 function buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd) {
   const namedTask = chainHeader.match(
-    /(?:\btasks\s*\??\.\s*)?\b(?:named|register|create)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/,
+    /(?:\btasks\s*\??\.\s*)?\b(?:named|register|create)\s*(?:<[^>]*>)?(?:\s*\(\s*|[ \t]+)(['"])([^'"]+)\1/,
   );
   if (namedTask) {
     return `task:named:${namedTask[2]}`;
@@ -2084,6 +2084,82 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, closeAngle + 1, scan, true);
     if (openBraceIndex !== -1) {
       pushRangeForOpenBrace(match.index, openBraceIndex);
+    }
+  }
+
+  for (const match of scan.matchAll(/\b(withType|named|register|create)[ \t]+(?![(<])/g)) {
+    if (!isAllowedTaskSelectionReceiver(stripped, match.index, taskContainerRanges)) {
+      continue;
+    }
+    const methodName = match[1];
+    const argsStart = match.index + match[0].length;
+    if (argsStart >= scan.length || /[{;\r\n}]/.test(scan[argsStart])) {
+      continue;
+    }
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let lastNonWs = '';
+    for (let i = argsStart; i < scan.length; i++) {
+      const ch = scan[i];
+      if (ch === '(') {
+        parenDepth++;
+        lastNonWs = ch;
+        continue;
+      }
+      if (ch === ')') {
+        if (parenDepth === 0) break;
+        parenDepth--;
+        lastNonWs = ch;
+        continue;
+      }
+      if (ch === '[') {
+        bracketDepth++;
+        lastNonWs = ch;
+        continue;
+      }
+      if (ch === ']') {
+        if (bracketDepth === 0) break;
+        bracketDepth--;
+        lastNonWs = ch;
+        continue;
+      }
+      if (parenDepth === 0 && bracketDepth === 0) {
+        if (ch === ';' || ch === '}') {
+          break;
+        }
+        if (ch === '\n') {
+          if (lastNonWs !== ',') {
+            break;
+          }
+          continue;
+        }
+        if (ch === '{') {
+          const headerScan = scan.slice(argsStart, i);
+          const hasExplicitKotlinType = /\bKotlin(?:Jvm)?Compile\b/.test(headerScan);
+          const isUntypedNamedTask =
+            !hasExplicitKotlinType &&
+            methodName === 'named' &&
+            !/\b(?:JavaCompile|Test|Jar|Copy|Delete|Exec|DefaultTask)\b/.test(headerScan);
+          if (!hasExplicitKotlinType && !isUntypedNamedTask) {
+            break;
+          }
+          const trimmedHeader = stripped.slice(argsStart, i).trimEnd();
+          const hasCommaClosure = /,$/.test(trimmedHeader);
+          const hasActionClosure =
+            /,\s*(?:org\.gradle\.api\.)?Action(?:\s*<[^>]*>)?(?:\s*\(\s*\)|\s*\()?$/.test(
+              trimmedHeader,
+            );
+          const hasCommandChainConfigure =
+            /\s+(?:configureEach|configure|all)(?:\s*\(\s*\)|\s*\()?$/.test(trimmedHeader);
+          if (hasCommaClosure || hasActionClosure || hasCommandChainConfigure) {
+            pushRangeForOpenBrace(match.index, i, isUntypedNamedTask);
+          }
+          break;
+        }
+      }
+      if (!/\s/.test(ch)) {
+        lastNonWs = ch;
+      }
     }
   }
 
