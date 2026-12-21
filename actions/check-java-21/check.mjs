@@ -1659,7 +1659,7 @@ export function isAllowedKotlinOptionsConfigurationBlockStart(stripped, index) {
   if (receiver === null) {
     return true;
   }
-  return new Set(['android', 'kotlin', 'project', 'project.android', 'delegate']).has(receiver);
+  return new Set(['android', 'kotlin', 'project', 'project.android', 'delegate', 'kotlinTask']).has(receiver);
 }
 
 /**
@@ -1747,6 +1747,23 @@ function canonicalizeExtensionLookupReceivers(before) {
     const re = new RegExp(`(^|[^\\w.])${wrappedOrCast}(?=\\s*\\??\\.)`, 'g');
     normalized = normalized.replace(re, `$1${canonical}`);
   }
+  const taskPrefix = `(?:project\\s*\\??\\.\\s*)?(?:tasks|getTasks\\s*\\(\\s*\\))`;
+  const kotlinTaskType = `(?:[\\w.]+\\.)?Kotlin(?:Jvm)?Compile`;
+  const kotlinTaskName = `(?:'[^'\\r\\n]*[Kk]otlin[^'\\r\\n]*'|"[^"\\r\\n]*[Kk]otlin[^"\\r\\n]*")`;
+  const anyQuotedName = `(?:'[^'\\r\\n]*'|"[^"\\r\\n]*")`;
+  const taskMethod = `(?:getByName|findByName|named|maybeCreate|replace|getByPath|findByPath)`;
+  const taskLookup =
+    `(?:${taskPrefix}\\s*\\??\\.\\s*${taskMethod}\\s*` +
+    `(?:<\\s*${kotlinTaskType}\\s*>\\s*\\(\\s*${anyQuotedName}\\s*\\)` +
+    `|\\(\\s*${anyQuotedName}\\s*,\\s*${kotlinTaskType}(?:\\s*(?:::\\s*class(?:\\.java)?|\\.class))?\\s*\\)` +
+    `|\\(\\s*${kotlinTaskName}\\s*\\))` +
+    `|${taskPrefix}\\s*\\[\\s*${kotlinTaskName}\\s*\\])` +
+    `(?:\\s*\\??\\.\\s*get\\s*\\(\\s*\\))?`;
+  const wrappedTaskLookup = `(?:\\(\\s*${taskLookup}(?:\\s+as\\??\\s+${kotlinTaskType})?\\s*\\)|${taskLookup})`;
+  normalized = normalized.replace(
+    new RegExp(`(^|[^\\w.])${wrappedTaskLookup}(?=\\s*\\??\\.)`, 'g'),
+    '$1kotlinTask',
+  );
   return normalized;
 }
 
@@ -1798,6 +1815,8 @@ const JVM_TARGET_ALLOWED_RECEIVERS = new Set([
   'kotlin.compilerOptions',
   'project.android.kotlinOptions',
   'project.kotlin.compilerOptions',
+  'kotlinTask.kotlinOptions',
+  'kotlinTask.compilerOptions',
 ]);
 
 const LANGUAGE_VERSION_ALLOWED_RECEIVERS = new Set([
