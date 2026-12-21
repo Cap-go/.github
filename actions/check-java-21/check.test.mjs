@@ -4280,4 +4280,104 @@ android { androidExt ->
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('rejects Gradle Property unset and unsetConvention resets on languageVersion and jvmTarget', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-property-unset-'));
+    try {
+      const groovyFile = path.join(dir, 'build.gradle');
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(17))
+    languageVersion.set(JavaLanguageVersion.of(21))
+    languageVersion.unset()
+  }
+}
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(17))
+    languageVersion.set(JavaLanguageVersion.of(21)).unset()
+  }
+}
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(21))
+    languageVersion.unsetConvention()
+  }
+}
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    jvmTarget.unset()
+  }
+}
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

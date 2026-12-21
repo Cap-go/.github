@@ -975,6 +975,8 @@ export function collectPropertySetWrites(stripped, propertyName, masked) {
 const PROPERTY_FLUENT_CHAIN_METHODS = new Set([
   ...PROPERTY_PROVIDER_WRITE_METHODS,
   'convention',
+  'unset',
+  'unsetConvention',
   'finalizeValue',
   'finalizeValueOnRead',
   'disallowChanges',
@@ -985,8 +987,8 @@ function collectPropertyFluentChainWrites(stripped, propertyName, masked, wantCo
   const scan = masked ?? maskStringLiterals(stripped);
   const writes = [];
   const targetMethods = wantConvention
-    ? new Set(['convention'])
-    : new Set(PROPERTY_PROVIDER_WRITE_METHODS);
+    ? new Set(['convention', 'unsetConvention'])
+    : new Set([...PROPERTY_PROVIDER_WRITE_METHODS, 'unset']);
   const chainStartMethods = [...PROPERTY_FLUENT_CHAIN_METHODS].join('|');
   const startMarker = new RegExp(
     String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*(${chainStartMethods})(?:\s*\(|[ \t]+(?![=(\s]))`,
@@ -1005,9 +1007,13 @@ function collectPropertyFluentChainWrites(stripped, propertyName, masked, wantCo
         continue;
       }
       if (targetMethods.has(firstMethod)) {
+        const expr =
+          firstMethod === 'unset' || firstMethod === 'unsetConvention'
+            ? `${firstMethod}()`
+            : normalizeExpression(inner);
         writes.push({
           index: propIndex,
-          expression: normalizeExpression(inner),
+          expression: expr,
           ...(wantConvention ? { isConvention: true } : {}),
         });
       }
@@ -1042,9 +1048,13 @@ function collectPropertyFluentChainWrites(stripped, propertyName, masked, wantCo
           break;
         }
         if (targetMethods.has(nextMethod)) {
+          const expr =
+            nextMethod === 'unset' || nextMethod === 'unsetConvention'
+              ? `${nextMethod}()`
+              : normalizeExpression(nextInner);
           writes.push({
             index: propIndex,
-            expression: normalizeExpression(nextInner),
+            expression: expr,
             ...(wantConvention ? { isConvention: true } : {}),
           });
         }
