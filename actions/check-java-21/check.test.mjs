@@ -148,6 +148,118 @@ ext {
   });
 });
 
+describe('CodeRabbit review 6437822400 regressions', () => {
+  it('passes Java-only module when Kotlin plugin uses apply false', () => {
+    const content = `
+plugins {
+  id("org.jetbrains.kotlin.android") version "2.0.0" apply false
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content, { kotlinDsl: true }).ok, true);
+  });
+
+  it('fails Kotlin DSL sourceCompatibility .let after blank line from stripped comment', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    // Select another version.
+      .let { JavaVersion.VERSION_17 }
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content, { kotlinDsl: true }).ok, false);
+  });
+
+  it('passes Kotlin DSL with postfix not-slashy division before compileOptions', () => {
+    const content = `
+val half = size!! / 2
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class.java).configureEach {
+  compilerOptions {
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content, { kotlinDsl: true }).ok, true);
+  });
+
+  it('fails unrelated metadata.sourceCompatibility inside compileOptions', () => {
+    const content = `
+android {
+  compileOptions {
+    def metadata = [:]
+    metadata.sourceCompatibility = JavaVersion.VERSION_21
+    metadata.targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('fails unrelated metadata.jvmTarget inside kotlinOptions', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    def metadata = [:]
+    metadata.jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('fails unrelated metadata.languageVersion inside jvmToolchain block', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain {
+    def metadata = [:]
+    metadata.languageVersion = JavaLanguageVersion.of(21)
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+});
+
 describe('Kotlin nested block comments in stripComments', () => {
   const nestedCommentFakeConfig = `
 android {

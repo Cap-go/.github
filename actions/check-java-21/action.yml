@@ -1,8 +1,17 @@
 name: Check Java 21
-description: Enforces Java 21 compile options in android/build.gradle for Capacitor plugins.
+description: >
+  Fast static check of the Android Gradle build file (android/build.gradle or .kts):
+  validates declared Java 21 compileOptions and Kotlin JVM target or toolchain settings
+  without running Gradle. Intended to run alongside Android Gradle CI jobs, not as a
+  standalone runtime Gradle configuration evaluator.
 inputs:
   gradle-path:
-    description: Path to the Android build.gradle file relative to the repository root.
+    description: >
+      Path to the Android build.gradle or build.gradle.kts file, relative to the
+      workflow workspace (the job step working directory). When the repository is
+      checked out into a subdirectory, pass that prefix (for example
+      my-plugin/android/build.gradle) or set the step working-directory to the repo
+      root and keep the default android/build.gradle.
     required: false
     default: android/build.gradle
 runs:

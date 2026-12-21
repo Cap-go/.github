@@ -1,4 +1,13 @@
 #!/usr/bin/env node
+/**
+ * Fast static Gradle build-file check for Capacitor Android modules.
+ *
+ * Reads android/build.gradle or build.gradle.kts and validates declared Java 21
+ * compileOptions plus Kotlin JVM target and toolchain settings when Kotlin applies.
+ * Does not execute Gradle or resolve the full project model.
+ * Run this alongside Android Gradle CI builds rather than as a standalone runtime
+ * Gradle configuration evaluator.
+ */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -145,7 +154,7 @@ export function collectJavaBeanSetterWrites(stripped, setterName, masked) {
     }
 
     const rhsStart = match.index + match[0].length + separator.length;
-    const expression = normalizeExpression(extractAssignmentRhs(stripped, rhsStart));
+    const expression = normalizeExpression(extractAssignmentRhs(stripped, rhsStart, scan));
     writes.push({ index: match.index, expression });
   }
 
@@ -210,8 +219,8 @@ export function isNewStatementLine(line) {
  * @param {number} rhsStart
  * @returns {string}
  */
-export function extractAssignmentRhs(stripped, rhsStart) {
-  const scan = maskStringLiterals(stripped);
+export function extractAssignmentRhs(stripped, rhsStart, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
   let pos = rhsStart;
   const len = stripped.length;
   const depths = { paren: 0, brace: 0, bracket: 0 };
@@ -270,11 +279,21 @@ export function extractAssignmentRhs(stripped, rhsStart) {
       depths.bracket === 0
     ) {
       const line = stripped.slice(lineStart, pos);
-      const nextNewline = stripped.indexOf('\n', pos + 1);
-      const nextLine =
-        nextNewline === -1
-          ? stripped.slice(pos + 1)
-          : stripped.slice(pos + 1, nextNewline);
+      let probe = pos + 1;
+      let nextLine = '';
+      while (probe < len) {
+        const nextNewline = stripped.indexOf('\n', probe);
+        const candidate =
+          nextNewline === -1 ? stripped.slice(probe) : stripped.slice(probe, nextNewline);
+        if (candidate.trim().length > 0) {
+          nextLine = candidate;
+          break;
+        }
+        if (nextNewline === -1) {
+          break;
+        }
+        probe = nextNewline + 1;
+      }
 
       if (lineContinuesExpression(line) || lineStartsAsContinuation(nextLine)) {
         pos += 1;
@@ -302,7 +321,8 @@ export function extractAssignmentRhs(stripped, rhsStart) {
  * @param {string} stripped
  * @returns {string}
  */
-export function maskStringLiterals(stripped) {
+export function maskStringLiterals(stripped, options = {}) {
+  const groovySlashyStrings = options.groovySlashyStrings !== false;
   /** @type {string[]} */
   const out = stripped.split('');
   const len = stripped.length;
@@ -332,7 +352,7 @@ export function maskStringLiterals(stripped) {
       continue;
     }
 
-    if (stripped[i] === '$' && stripped[i + 1] === '/') {
+    if (groovySlashyStrings && stripped[i] === '$' && stripped[i + 1] === '/') {
       const contentStart = i + 2;
       const end = endOfDollarSlashyString(stripped, i) ?? len;
       const closeStart = end - 2;
@@ -345,7 +365,7 @@ export function maskStringLiterals(stripped) {
       continue;
     }
 
-    if (isLikelySlashyStringStart(stripped, i)) {
+    if (groovySlashyStrings && isLikelySlashyStringStart(stripped, i)) {
       const contentStart = i + 1;
       const end = endOfSlashyString(stripped, i);
       for (let k = contentStart; k < end - 1; k += 1) {
@@ -643,6 +663,70 @@ function kotlinPluginIdFromApplyPluginArgument(callBody) {
 
 /**
  * @param {string} stripped
+ * @param {number} statementStart
+ * @returns {string}
+ */
+function gradleStatementText(stripped, statementStart) {
+  let i = statementStart;
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  while (i < stripped.length) {
+    const ch = stripped[i];
+    if (ch === '(') {
+      parenDepth += 1;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    } else if (ch === '{') {
+      braceDepth += 1;
+    } else if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+    } else if (ch === '[') {
+      bracketDepth += 1;
+    } else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+    } else if (
+      ch === '\n' &&
+      parenDepth === 0 &&
+      braceDepth === 0 &&
+      bracketDepth === 0
+    ) {
+      return stripped.slice(statementStart, i);
+    }
+    i += 1;
+  }
+  return stripped.slice(statementStart);
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} statementStart
+ * @returns {boolean}
+ */
+function gradleStatementHasApplyFalse(stripped, statementStart) {
+  return /\bapply\s+false\b/.test(gradleStatementText(stripped, statementStart));
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {boolean}
+ */
+function detectKotlinVersionCatalogAliases(stripped, masked) {
+  for (const match of masked.matchAll(/\balias\s*\(/g)) {
+    const statement = gradleStatementText(stripped, match.index);
+    if (!KOTLIN_VERSION_CATALOG_ALIAS_RE.test(statement)) {
+      continue;
+    }
+    if (!gradleStatementHasApplyFalse(stripped, match.index)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * @param {string} stripped
  * @param {string} masked
  * @returns {boolean}
  */
@@ -674,13 +758,17 @@ function detectKotlinPluginDeclarations(stripped, masked) {
       pos = skipPluginArgumentWhitespace(stripped, pos + 1);
       const literal = parsePluginQuotedStringLiteral(stripped, pos);
       if (literal && KOTLIN_PLUGIN_ID_RE.test(literal.value)) {
-        return true;
+        if (!gradleStatementHasApplyFalse(stripped, match.index)) {
+          return true;
+        }
       }
       continue;
     }
     const literal = parseQuotedStringLiteral(stripped, pos);
     if (literal && KOTLIN_PLUGIN_ID_RE.test(literal.value)) {
-      return true;
+      if (!gradleStatementHasApplyFalse(stripped, match.index)) {
+        return true;
+      }
     }
   }
 
@@ -692,7 +780,9 @@ function detectKotlinPluginDeclarations(stripped, masked) {
     }
     const literal = parsePluginQuotedStringLiteral(inner, 0);
     if (literal && /^android$/i.test(literal.value.trim())) {
-      return true;
+      if (!gradleStatementHasApplyFalse(stripped, match.index)) {
+        return true;
+      }
     }
   }
 
@@ -722,7 +812,7 @@ export function collectIdentifierAssignmentWrites(stripped, identifier, masked) 
     }
 
     const rhsStart = match.index + match[0].length + separator.length;
-    const expression = normalizeExpression(extractAssignmentRhs(stripped, rhsStart));
+    const expression = normalizeExpression(extractAssignmentRhs(stripped, rhsStart, scan));
     writes.push({ index: match.index, expression });
   }
 
@@ -978,7 +1068,7 @@ export function usesKotlin(stripped, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
   return (
     detectKotlinPluginDeclarations(stripped, scan) ||
-    KOTLIN_VERSION_CATALOG_ALIAS_RE.test(scan) ||
+    detectKotlinVersionCatalogAliases(stripped, scan) ||
     KOTLIN_BLOCK_RE.test(scan) ||
     KOTLIN_OPTIONS_RE.test(scan)
   );
@@ -1136,6 +1226,59 @@ export function hasDottedReceiverBefore(stripped, index, receiverWithDot) {
   return new RegExp(String.raw`(?:^|[^\w.])(?:[\w]+\.)*${escaped}$`).test(before);
 }
 
+/**
+ * @param {string} stripped
+ * @param {number} index start index of a property identifier
+ * @returns {string | null}
+ */
+export function explicitReceiverChainBefore(stripped, index) {
+  const before = normalizeDottedReceiverPrefix(stripped.slice(0, index));
+  const match = before.match(/(?:^|[^\w.])([\w]+(?:\.[\w]+)*)\.$/);
+  if (!match) {
+    return null;
+  }
+  return match[1];
+}
+
+const JAVA_COMPAT_ALLOWED_RECEIVERS = new Set([
+  'this',
+  'it',
+  'options',
+  'compileOptions',
+  'android.compileOptions',
+]);
+
+const JVM_TARGET_ALLOWED_RECEIVERS = new Set([
+  'this',
+  'it',
+  'options',
+  'kotlinOptions',
+  'compilerOptions',
+  'android.kotlinOptions',
+  'kotlin.compilerOptions',
+]);
+
+const LANGUAGE_VERSION_ALLOWED_RECEIVERS = new Set([
+  'this',
+  'it',
+  'options',
+  'toolchain',
+  'java',
+  'kotlin',
+]);
+
+/**
+ * @param {string | null} receiver
+ * @param {Set<string>} allowed
+ * @returns {boolean}
+ */
+function isAllowedExplicitReceiver(receiver, allowed) {
+  if (receiver === null) {
+    return true;
+  }
+  return allowed.has(receiver);
+}
+
 export function hasCompileOptionsReceiverBefore(stripped, index) {
   return hasDottedReceiverBefore(stripped, index, 'compileOptions.');
 }
@@ -1161,7 +1304,13 @@ export function isWriteInCompileOptionsScope(stripped, masked, index) {
  * @returns {{ index: number, expression: string }[]}
  */
 export function filterCompileOptionsScopedWrites(stripped, masked, writes) {
-  return writes.filter((write) => isWriteInCompileOptionsScope(stripped, masked, write.index));
+  return writes.filter((write) => {
+    if (!isWriteInCompileOptionsScope(stripped, masked, write.index)) {
+      return false;
+    }
+    const receiver = explicitReceiverChainBefore(stripped, write.index);
+    return isAllowedExplicitReceiver(receiver, JAVA_COMPAT_ALLOWED_RECEIVERS);
+  });
 }
 
 /**
@@ -1323,7 +1472,13 @@ export function isJvmToolchainInKotlinScope(stripped, masked, index) {
  * @returns {{ index: number, expression: string }[]}
  */
 export function filterKotlinJvmTargetScopedWrites(stripped, masked, writes) {
-  return writes.filter((write) => isWriteInKotlinJvmTargetScope(stripped, masked, write.index));
+  return writes.filter((write) => {
+    if (!isWriteInKotlinJvmTargetScope(stripped, masked, write.index)) {
+      return false;
+    }
+    const receiver = explicitReceiverChainBefore(stripped, write.index);
+    return isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS);
+  });
 }
 
 /**
@@ -1478,8 +1633,13 @@ export function collectLanguageVersionWrites(blockBody, masked) {
     ...collectJavaBeanSetterWrites(blockBody, 'setLanguageVersion', blockMasked),
   ];
 
-  writes.sort((left, right) => left.index - right.index);
-  return writes;
+  const scoped = writes.filter((write) => {
+    const receiver = explicitReceiverChainBefore(blockBody, write.index);
+    return isAllowedExplicitReceiver(receiver, LANGUAGE_VERSION_ALLOWED_RECEIVERS);
+  });
+
+  scoped.sort((left, right) => left.index - right.index);
+  return scoped;
 }
 
 /**
@@ -1551,13 +1711,15 @@ export function evaluateJvmToolchainDeclaration(declaration, masked) {
  * @param {string} stripped
  * @returns {{ index: number, kind: 'call' | 'block', body: string, result: ReturnType<typeof evaluateJvmToolchainDeclaration> }[]}
  */
-export function collectJvmToolchainEvaluations(stripped, masked) {
-  const scan = masked ?? maskStringLiterals(stripped);
+export function collectJvmToolchainEvaluations(stripped, masked, maskOptions) {
+  const scan = masked ?? maskStringLiterals(stripped, maskOptions);
   return collectJvmToolchainDeclarations(stripped, scan).map((declaration) => ({
     ...declaration,
     result: evaluateJvmToolchainDeclaration(
       declaration,
-      declaration.kind === 'block' ? maskStringLiterals(declaration.body) : undefined,
+      declaration.kind === 'block'
+        ? maskStringLiterals(declaration.body, maskOptions)
+        : undefined,
     ),
   }));
 }
@@ -1566,8 +1728,8 @@ export function collectJvmToolchainEvaluations(stripped, masked) {
  * @param {string} stripped
  * @returns {string[]}
  */
-export function collectJvmToolchainVersions(stripped, masked) {
-  return collectJvmToolchainEvaluations(stripped, masked)
+export function collectJvmToolchainVersions(stripped, masked, maskOptions) {
+  return collectJvmToolchainEvaluations(stripped, masked, maskOptions)
     .filter((entry) => entry.result.ok)
     .map((entry) => entry.result.version);
 }
@@ -1576,8 +1738,8 @@ export function collectJvmToolchainVersions(stripped, masked) {
  * @param {string} stripped
  * @returns {boolean}
  */
-export function hasValidJvmToolchain21(stripped, masked) {
-  const evaluations = collectJvmToolchainEvaluations(stripped, masked);
+export function hasValidJvmToolchain21(stripped, masked, maskOptions) {
+  const evaluations = collectJvmToolchainEvaluations(stripped, masked, maskOptions);
   if (evaluations.length === 0) {
     return false;
   }
@@ -1591,8 +1753,8 @@ export function hasValidJvmToolchain21(stripped, masked) {
  * @param {string} stripped
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
-export function validateJvmToolchainCalls(stripped, masked) {
-  const evaluations = collectJvmToolchainEvaluations(stripped, masked);
+export function validateJvmToolchainCalls(stripped, masked, maskOptions) {
+  const evaluations = collectJvmToolchainEvaluations(stripped, masked, maskOptions);
   if (evaluations.length === 0) {
     return { ok: true };
   }
@@ -1650,7 +1812,7 @@ export function collectExplicitJvmTargetVersions(stripped, masked) {
  * @param {string} stripped
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
-export function validateKotlinJvmTarget(stripped, masked) {
+export function validateKotlinJvmTarget(stripped, masked, maskOptions) {
   const explicit = collectExplicitJvmTargetVersions(stripped, masked);
 
   if (explicit.length > 0) {
@@ -1664,7 +1826,7 @@ export function validateKotlinJvmTarget(stripped, masked) {
     };
   }
 
-  if (hasValidJvmToolchain21(stripped, masked)) {
+  if (hasValidJvmToolchain21(stripped, masked, maskOptions)) {
     return { ok: true };
   }
 
@@ -1683,7 +1845,8 @@ export function validateGradleContent(content, options = {}) {
   const stripped = stripComments(content, {
     nestedBlockComments: options.kotlinDsl === true,
   });
-  const masked = maskStringLiterals(stripped);
+  const maskOptions = { groovySlashyStrings: options.kotlinDsl !== true };
+  const masked = maskStringLiterals(stripped, maskOptions);
 
   if (!/\bcompileOptions\b/.test(masked)) {
     return {
@@ -1703,13 +1866,13 @@ export function validateGradleContent(content, options = {}) {
     return targetResult;
   }
 
-  const toolchainResult = validateJvmToolchainCalls(stripped, masked);
+  const toolchainResult = validateJvmToolchainCalls(stripped, masked, maskOptions);
   if (!toolchainResult.ok) {
     return toolchainResult;
   }
 
   if (usesKotlin(stripped, masked)) {
-    const kotlinResult = validateKotlinJvmTarget(stripped, masked);
+    const kotlinResult = validateKotlinJvmTarget(stripped, masked, maskOptions);
     if (!kotlinResult.ok) {
       return kotlinResult;
     }
