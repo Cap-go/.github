@@ -33,6 +33,26 @@ android {
     assert.equal(validateGradleContent(content).ok, true);
   });
 
+  it('passes with aligned multi-space assignments', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility   = JavaVersion.VERSION_21
+    targetCompatibility   = JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget   = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
   it('fails when compileOptions is missing', () => {
     const content = `
 android {

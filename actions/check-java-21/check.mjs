@@ -11,14 +11,24 @@ const KOTLIN_PLUGIN_RE =
   /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b|kotlin\s*\(\s*["']android["']\s*\)/;
 const KOTLIN_OPTIONS_RE = /\bkotlinOptions\b|\bcompilerOptions\b/;
 
-const JVM_TARGET_EXPLICIT_VALUE_RES = [
-  /\bjvmTarget\s*=\s*['"](\d+)['"]/g,
-  /\bjvmTarget\s*=\s*JvmTarget\.JVM_(\d+)\b/g,
-  /\bjvmTarget\s+['"](\d+)['"]/g,
-  /\bjvmTarget\.set\s*\(\s*(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_(\d+)\b/g,
-];
+const ASSIGNMENT_SEPARATOR = '(?:[ \\t]*=[ \\t]*|[ \\t]+)';
+const ASSIGNMENT_VALUE = '([^=\\s\\r\\n;{}][^\\r\\n;{}]*)';
+
+const JVM_TARGET_SET_RE =
+  /\bjvmTarget\.set\s*\(\s*(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_(\d+)\b/g;
 
 const JVM_TARGET_ENUM_21_RE = /\bJvmTarget\.JVM_21\b/;
+
+/**
+ * @param {string} identifier
+ * @returns {RegExp}
+ */
+export function createIdentifierAssignmentRe(identifier) {
+  return new RegExp(
+    String.raw`\b${identifier}${ASSIGNMENT_SEPARATOR}${ASSIGNMENT_VALUE}`,
+    'g',
+  );
+}
 
 /**
  * @param {string} code
@@ -107,19 +117,33 @@ export function isAllowedJavaCompatValue(value) {
  * @returns {string[]}
  */
 export function collectCompatibilityAssignments(stripped, label) {
-  const patterns = [
-    new RegExp(String.raw`\b${label}\s*=\s*([^\n;{}]+)`, 'g'),
-    new RegExp(String.raw`\b${label}\s+(?!=\s*)([^\n;{}]+)`, 'g'),
-    new RegExp(String.raw`\b${label}\.set\s*\(\s*([^)]+)\)`, 'g'),
-  ];
-
   const values = [];
-  for (const re of patterns) {
-    for (const match of stripped.matchAll(re)) {
-      values.push(normalizeCompatAssignmentValue(match[1]));
-    }
+  for (const match of stripped.matchAll(createIdentifierAssignmentRe(label))) {
+    values.push(normalizeCompatAssignmentValue(match[1]));
+  }
+  for (const match of stripped.matchAll(
+    new RegExp(String.raw`\b${label}\.set\s*\(\s*([^)]+)\)`, 'g'),
+  )) {
+    values.push(normalizeCompatAssignmentValue(match[1]));
   }
   return values;
+}
+
+/**
+ * @param {string} raw
+ * @returns {string | null}
+ */
+export function parseJvmTargetVersionFromAssignment(raw) {
+  const value = normalizeCompatAssignmentValue(raw);
+  const quoted = value.match(/^['"](\d+)['"]$/);
+  if (quoted) {
+    return quoted[1];
+  }
+  const enumMatch = value.match(/JvmTarget\.JVM_(\d+)/);
+  if (enumMatch) {
+    return enumMatch[1];
+  }
+  return null;
 }
 
 /**
@@ -181,10 +205,12 @@ export function validateJvmToolchainCalls(stripped) {
  */
 export function collectExplicitJvmTargetVersions(stripped) {
   const versions = [];
-  for (const re of JVM_TARGET_EXPLICIT_VALUE_RES) {
-    for (const match of stripped.matchAll(re)) {
-      versions.push(match[1]);
-    }
+  for (const match of stripped.matchAll(createIdentifierAssignmentRe('jvmTarget'))) {
+    const version = parseJvmTargetVersionFromAssignment(match[1]);
+    versions.push(version ?? 'invalid');
+  }
+  for (const match of stripped.matchAll(JVM_TARGET_SET_RE)) {
+    versions.push(match[1]);
   }
   return versions;
 }
