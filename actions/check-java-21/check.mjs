@@ -972,43 +972,94 @@ export function collectPropertySetWrites(stripped, propertyName, masked) {
  * @param {string} [masked]
  * @returns {{ index: number, expression: string }[]}
  */
-export function collectPropertyProviderWrites(stripped, propertyName, masked) {
+const PROPERTY_FLUENT_CHAIN_METHODS = new Set([
+  ...PROPERTY_PROVIDER_WRITE_METHODS,
+  'convention',
+  'finalizeValue',
+  'finalizeValueOnRead',
+  'disallowChanges',
+  'disallowUnsafeRead',
+]);
+
+function collectPropertyFluentChainWrites(stripped, propertyName, masked, wantConvention) {
   const scan = masked ?? maskStringLiterals(stripped);
   const writes = [];
+  const targetMethods = wantConvention
+    ? new Set(['convention'])
+    : new Set(PROPERTY_PROVIDER_WRITE_METHODS);
+  const chainStartMethods = [...PROPERTY_FLUENT_CHAIN_METHODS].join('|');
+  const startMarker = new RegExp(
+    String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*(${chainStartMethods})(?:\s*\(|[ \t]+(?![=(\s]))`,
+    'g',
+  );
 
-  const seenIndices = new Set();
-  for (const method of PROPERTY_PROVIDER_WRITE_METHODS) {
-    const parenMarker = new RegExp(
-      String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*${method}\s*\(`,
-      'g',
-    );
-    for (const match of scan.matchAll(parenMarker)) {
-      const openParenIndex = match.index + match[0].length - 1;
+  for (const match of scan.matchAll(startMarker)) {
+    const propIndex = match.index;
+    const firstMethod = match[1];
+    const matchedText = match[0];
+    let pos;
+    if (matchedText.endsWith('(')) {
+      const openParenIndex = propIndex + matchedText.length - 1;
       const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
-      if (inner !== null) {
-        seenIndices.add(match.index);
-        writes.push({ index: match.index, expression: normalizeExpression(inner) });
-      }
-    }
-    const bareMarker = new RegExp(
-      String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*${method}[ \t]+(?![=(\s])`,
-      'g',
-    );
-    for (const match of scan.matchAll(bareMarker)) {
-      if (seenIndices.has(match.index)) {
+      if (inner === null) {
         continue;
       }
-      const argStart = match.index + match[0].length;
-      const rhs = extractAssignmentRhs(stripped, argStart, scan);
-      if (rhs) {
-        seenIndices.add(match.index);
-        writes.push({ index: match.index, expression: normalizeExpression(rhs) });
+      if (targetMethods.has(firstMethod)) {
+        writes.push({
+          index: propIndex,
+          expression: normalizeExpression(inner),
+          ...(wantConvention ? { isConvention: true } : {}),
+        });
       }
+      pos = openParenIndex + inner.length + 2;
+    } else {
+      const argStart = propIndex + matchedText.length;
+      const rhs = extractAssignmentRhs(stripped, argStart, scan);
+      if (rhs && targetMethods.has(firstMethod)) {
+        writes.push({
+          index: propIndex,
+          expression: normalizeExpression(rhs),
+          ...(wantConvention ? { isConvention: true } : {}),
+        });
+      }
+      continue;
+    }
+
+    while (pos < stripped.length) {
+      const dotPos = skipAllWhitespace(stripped, pos);
+      if (!(stripped[dotPos] === '.' || (stripped[dotPos] === '?' && stripped[dotPos + 1] === '.'))) {
+        break;
+      }
+      const tail = scan.slice(dotPos);
+      const nextCall = tail.match(
+        new RegExp(String.raw`^\??\.\s*(${chainStartMethods})\s*\(`),
+      );
+      if (!nextCall) {
+        break;
+      }
+      const nextMethod = nextCall[1];
+      const nextOpenParen = dotPos + nextCall[0].length - 1;
+      const nextInner = extractBalancedParenContent(stripped, nextOpenParen, scan);
+      if (nextInner === null) {
+        break;
+      }
+      if (targetMethods.has(nextMethod)) {
+        writes.push({
+          index: propIndex,
+          expression: normalizeExpression(nextInner),
+          ...(wantConvention ? { isConvention: true } : {}),
+        });
+      }
+      pos = nextOpenParen + nextInner.length + 2;
     }
   }
 
   writes.sort((left, right) => left.index - right.index);
   return writes;
+}
+
+export function collectPropertyProviderWrites(stripped, propertyName, masked) {
+  return collectPropertyFluentChainWrites(stripped, propertyName, masked, false);
 }
 
 /**
@@ -1019,46 +1070,7 @@ export function collectPropertyProviderWrites(stripped, propertyName, masked) {
  * @returns {{ index: number, expression: string, isConvention: true }[]}
  */
 export function collectPropertyConventionWrites(stripped, propertyName, masked) {
-  const scan = masked ?? maskStringLiterals(stripped);
-  const writes = [];
-  const seenIndices = new Set();
-  const parenMarker = new RegExp(
-    String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*convention\s*\(`,
-    'g',
-  );
-  for (const match of scan.matchAll(parenMarker)) {
-    const openParenIndex = match.index + match[0].length - 1;
-    const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
-    if (inner !== null) {
-      seenIndices.add(match.index);
-      writes.push({
-        index: match.index,
-        expression: normalizeExpression(inner),
-        isConvention: true,
-      });
-    }
-  }
-  const bareMarker = new RegExp(
-    String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*convention[ \t]+(?![=(\s])`,
-    'g',
-  );
-  for (const match of scan.matchAll(bareMarker)) {
-    if (seenIndices.has(match.index)) {
-      continue;
-    }
-    const argStart = match.index + match[0].length;
-    const rhs = extractAssignmentRhs(stripped, argStart, scan);
-    if (rhs) {
-      seenIndices.add(match.index);
-      writes.push({
-        index: match.index,
-        expression: normalizeExpression(rhs),
-        isConvention: true,
-      });
-    }
-  }
-  writes.sort((left, right) => left.index - right.index);
-  return writes;
+  return collectPropertyFluentChainWrites(stripped, propertyName, masked, true);
 }
 
 /**
@@ -2960,7 +2972,7 @@ export function collectJvmTargetWrites(stripped, masked) {
       continue;
     }
     const prev = latestConventionByScope.get(info.key);
-    if (!prev || write.index > prev.index) {
+    if (!prev || write.index >= prev.index) {
       latestConventionByScope.set(info.key, write);
     }
   }

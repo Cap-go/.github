@@ -3829,4 +3829,74 @@ kotlin {
     assert.equal(checkGradleFile(file).ok, true);
     fs.rmSync(dir, { recursive: true });
   });
+
+  it('handles fluent property chains combining convention and set writes', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-'));
+    const file = path.join(dir, 'build.gradle');
+    const downgradedToolchain = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(21)).set(JavaLanguageVersion.of(17))
+  }
+}
+`;
+    fs.writeFileSync(file, downgradedToolchain);
+    assert.equal(checkGradleFile(file).ok, false);
+
+    const upgradedToolchain = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(17)).set(JavaLanguageVersion.of(21))
+  }
+}
+`;
+    fs.writeFileSync(file, upgradedToolchain);
+    assert.equal(checkGradleFile(file).ok, true);
+
+    const chainedConventionsDowngrade = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(21)).convention(JavaLanguageVersion.of(17))
+  }
+}
+`;
+    fs.writeFileSync(file, chainedConventionsDowngrade);
+    assert.equal(checkGradleFile(file).ok, false);
+
+    const ktsFile = path.join(dir, 'build.gradle.kts');
+    const downgradedJvmTarget = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21).set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+  }
+}
+`;
+    fs.writeFileSync(ktsFile, downgradedJvmTarget);
+    assert.equal(checkGradleFile(ktsFile).ok, false);
+    fs.rmSync(dir, { recursive: true });
+  });
 });
