@@ -103,6 +103,57 @@ android {
     assert.match(result.message, /sourceCompatibility/);
   });
 
+  it('fails when parenthesized compileOptions calls override Java 21', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility(JavaVersion.VERSION_17)
+    targetCompatibility(JavaVersion.VERSION_17)
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /sourceCompatibility|targetCompatibility/);
+  });
+
+  it('passes parenthesized compileOptions Java 21 calls', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility(JavaVersion.VERSION_21)
+    targetCompatibility(JavaVersion.VERSION_21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails when jvmTarget method call overrides assignment to 21', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+    jvmTarget('17')
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget/i);
+  });
+
   it('fails when a later sourceCompatibility assignment is not VERSION_21', () => {
     const content = `
 android {

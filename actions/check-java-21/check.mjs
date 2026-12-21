@@ -157,6 +157,46 @@ export function collectPropertySetArguments(stripped, propertyName) {
 }
 
 /**
+ * @param {string} stripped
+ * @param {string} propertyName
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function collectPropertySetWrites(stripped, propertyName) {
+  const setMarker = new RegExp(String.raw`\b${propertyName}\.set\s*\(`, 'g');
+  const writes = [];
+
+  for (const match of stripped.matchAll(setMarker)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    if (inner !== null) {
+      writes.push({ index: match.index, expression: normalizeExpression(inner) });
+    }
+  }
+
+  return writes;
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} propertyName
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function collectPropertyMethodCallWrites(stripped, propertyName) {
+  const callMarker = new RegExp(String.raw`\b${propertyName}\s*\(`, 'g');
+  const writes = [];
+
+  for (const match of stripped.matchAll(callMarker)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    if (inner !== null) {
+      writes.push({ index: match.index, expression: normalizeExpression(inner) });
+    }
+  }
+
+  return writes;
+}
+
+/**
  * @param {string} code
  * @returns {string}
  */
@@ -294,6 +334,11 @@ export function validateExactJvmTargetExpression(raw) {
     return { ok: true, version: '21' };
   }
 
+  const quoted = expr.match(/^['"](\d+)['"]$/);
+  if (quoted) {
+    return { ok: false, reason: 'other_version', version: quoted[1] };
+  }
+
   const otherEnum = expr.match(JVM_TARGET_EXACT_OTHER_ENUM_RE);
   if (otherEnum) {
     return { ok: false, reason: 'other_version', version: otherEnum[1] };
@@ -305,17 +350,29 @@ export function validateExactJvmTargetExpression(raw) {
 /**
  * @param {string} stripped
  * @param {'sourceCompatibility' | 'targetCompatibility'} label
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function collectCompatibilityWrites(stripped, label) {
+  /** @type {{ index: number, expression: string }[]} */
+  const writes = [];
+
+  for (const match of stripped.matchAll(createIdentifierAssignmentRe(label))) {
+    writes.push({ index: match.index, expression: normalizeCompatAssignmentValue(match[1]) });
+  }
+  writes.push(...collectPropertySetWrites(stripped, label));
+  writes.push(...collectPropertyMethodCallWrites(stripped, label));
+
+  writes.sort((left, right) => left.index - right.index);
+  return writes;
+}
+
+/**
+ * @param {string} stripped
+ * @param {'sourceCompatibility' | 'targetCompatibility'} label
  * @returns {string[]}
  */
 export function collectCompatibilityAssignments(stripped, label) {
-  const values = [];
-  for (const match of stripped.matchAll(createIdentifierAssignmentRe(label))) {
-    values.push(normalizeCompatAssignmentValue(match[1]));
-  }
-  for (const inner of collectPropertySetArguments(stripped, label)) {
-    values.push(normalizeCompatAssignmentValue(inner));
-  }
-  return values;
+  return collectCompatibilityWrites(stripped, label).map((write) => write.expression);
 }
 
 /**
@@ -415,21 +472,13 @@ export function validateJavaLanguageVersionExpression(expression) {
  * @returns {{ index: number, expression: string }[]}
  */
 export function collectLanguageVersionWrites(blockBody) {
-  /** @type {{ index: number, expression: string }[]} */
-  const writes = [];
-
-  for (const match of blockBody.matchAll(createIdentifierAssignmentRe('languageVersion'))) {
-    writes.push({ index: match.index, expression: normalizeExpression(match[1]) });
-  }
-
-  const setMarker = /\blanguageVersion\.set\s*\(/g;
-  for (const match of blockBody.matchAll(setMarker)) {
-    const openParenIndex = match.index + match[0].length - 1;
-    const inner = extractBalancedParenContent(blockBody, openParenIndex);
-    if (inner !== null) {
-      writes.push({ index: match.index, expression: normalizeExpression(inner) });
-    }
-  }
+  const writes = [
+    ...blockBody.matchAll(createIdentifierAssignmentRe('languageVersion')).map((match) => ({
+      index: match.index,
+      expression: normalizeExpression(match[1]),
+    })),
+    ...collectPropertySetWrites(blockBody, 'languageVersion'),
+  ];
 
   writes.sort((left, right) => left.index - right.index);
   return writes;
@@ -563,18 +612,31 @@ export function validateJvmToolchainCalls(stripped) {
 
 /**
  * @param {string} stripped
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function collectJvmTargetWrites(stripped) {
+  /** @type {{ index: number, expression: string }[]} */
+  const writes = [];
+
+  for (const match of stripped.matchAll(createIdentifierAssignmentRe('jvmTarget'))) {
+    writes.push({ index: match.index, expression: normalizeExpression(match[1]) });
+  }
+  writes.push(...collectPropertySetWrites(stripped, 'jvmTarget'));
+  writes.push(...collectPropertyMethodCallWrites(stripped, 'jvmTarget'));
+
+  writes.sort((left, right) => left.index - right.index);
+  return writes;
+}
+
+/**
+ * @param {string} stripped
  * @returns {string[]}
  */
 export function collectExplicitJvmTargetVersions(stripped) {
-  const versions = [];
-  for (const match of stripped.matchAll(createIdentifierAssignmentRe('jvmTarget'))) {
-    const version = parseJvmTargetVersionFromAssignment(match[1]);
-    versions.push(version ?? 'invalid');
-  }
-  for (const inner of collectPropertySetArguments(stripped, 'jvmTarget')) {
-    versions.push(...jvmTargetVersionsFromSetArgument(inner));
-  }
-  return versions;
+  return collectJvmTargetWrites(stripped).map((write) => {
+    const version = parseJvmTargetVersionFromAssignment(write.expression);
+    return version ?? 'invalid';
+  });
 }
 
 /**
