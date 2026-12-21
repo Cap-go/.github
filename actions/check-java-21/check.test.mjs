@@ -763,6 +763,77 @@ kotlin {
     assert.equal(validateGradleContent(content).ok, false);
   });
 
+  it('fails when jvmToolchain(21) is paired with multiline jvmTarget .set JVM_17', () => {
+    const content = `${kotlinJvmBase}
+    jvmTarget
+      .set(JvmTarget.JVM_17)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes when jvmTarget uses spaced .set JVM_21', () => {
+    const content = `${kotlinJvmBase}
+    jvmTarget .set(JvmTarget.JVM_21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes jvmToolchain block with multiline languageVersion .set of 21', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain {
+    languageVersion
+      .set(JavaLanguageVersion.of(21))
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails jvmToolchain block with multiline languageVersion .set of 17', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain {
+    languageVersion
+      .set(JavaLanguageVersion.of(17))
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
   it('passes when jvmToolchain(21) and jvmTarget 21 are both set', () => {
     const content = `${kotlinJvmBase}
     jvmTarget = '21'

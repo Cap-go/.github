@@ -46,8 +46,19 @@ export function matchAssignmentSeparator(after) {
   if (/^>/.test(rest) && !/^>=/.test(rest)) {
     return null;
   }
+  if (rest.startsWith('.') || rest.startsWith('?.')) {
+    return null;
+  }
 
   return whitespace[0];
+}
+
+/**
+ * @param {string} propertyName
+ * @returns {RegExp}
+ */
+function createPropertySetMarkerRe(propertyName) {
+  return new RegExp(String.raw`\b${propertyName}\s*\.\s*set\s*\(`, 'g');
 }
 
 const TRAILING_CONTINUATION_RE =
@@ -483,7 +494,7 @@ export function extractBalancedBraceContent(stripped, openBraceIndex) {
  */
 export function collectPropertySetArguments(stripped, propertyName, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
-  const marker = new RegExp(String.raw`\b${propertyName}\.set\s*\(`, 'g');
+  const marker = createPropertySetMarkerRe(propertyName);
   const argumentsList = [];
 
   for (const match of scan.matchAll(marker)) {
@@ -504,7 +515,7 @@ export function collectPropertySetArguments(stripped, propertyName, masked) {
  */
 export function collectPropertySetWrites(stripped, propertyName, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
-  const setMarker = new RegExp(String.raw`\b${propertyName}\.set\s*\(`, 'g');
+  const setMarker = createPropertySetMarkerRe(propertyName);
   const writes = [];
 
   for (const match of scan.matchAll(setMarker)) {
