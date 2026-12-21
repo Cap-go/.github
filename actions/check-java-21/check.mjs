@@ -1394,6 +1394,7 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
       ranges.push({
         start: openBraceIndex + 1,
         end: openBraceIndex + 1 + body.length,
+        closureParam: parseKotlinCompileClosureParameter(stripped, openBraceIndex + 1),
       });
     }
   }
@@ -1583,12 +1584,25 @@ export function isWriteInCompileOptionsScope(stripped, masked, index) {
  * @returns {{ index: number, expression: string }[]}
  */
 export function filterCompileOptionsScopedWrites(stripped, masked, writes) {
+  const compileOptionsRanges = collectCompileOptionsBlockRanges(stripped, masked);
   return writes.filter((write) => {
-    if (!isWriteInCompileOptionsScope(stripped, masked, write.index)) {
+    const matchingRanges = compileOptionsRanges.filter(
+      (range) => write.index >= range.start && write.index < range.end,
+    );
+    const inScope =
+      matchingRanges.length > 0 || hasCompileOptionsReceiverBefore(stripped, write.index);
+    if (!inScope) {
       return false;
     }
     const receiver = explicitReceiverChainBefore(stripped, write.index);
-    return isAllowedExplicitReceiver(receiver, JAVA_COMPAT_ALLOWED_RECEIVERS);
+    if (isAllowedExplicitReceiver(receiver, JAVA_COMPAT_ALLOWED_RECEIVERS)) {
+      return true;
+    }
+    if (matchingRanges.length > 0 && receiver !== null) {
+      const innermost = matchingRanges[matchingRanges.length - 1];
+      return receiver === innermost.closureParam;
+    }
+    return false;
   });
 }
 
@@ -1639,6 +1653,7 @@ function collectFilteredBlockBodyRanges(stripped, masked, blockOpenRe, allowBloc
       ranges.push({
         start: openBraceIndex + 1,
         end: openBraceIndex + 1 + body.length,
+        closureParam: parseKotlinCompileClosureParameter(stripped, openBraceIndex + 1),
       });
     }
   }
@@ -2250,6 +2265,29 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
   }
   if (isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS)) {
     return true;
+  }
+  const optionsRanges = [
+    ...collectFilteredBlockBodyRanges(
+      stripped,
+      masked,
+      /\bkotlinOptions\s*\{/g,
+      isAllowedKotlinOptionsConfigurationBlockStart,
+    ),
+    ...collectFilteredBlockBodyRanges(
+      stripped,
+      masked,
+      /\bcompilerOptions\s*\{/g,
+      isAllowedKotlinOptionsConfigurationBlockStart,
+    ),
+  ];
+  const matchingOptions = optionsRanges.filter(
+    (range) => writeIndex >= range.start && writeIndex < range.end,
+  );
+  if (matchingOptions.length > 0) {
+    const innermost = matchingOptions[matchingOptions.length - 1];
+    if (receiver === innermost.closureParam) {
+      return true;
+    }
   }
   return false;
 }

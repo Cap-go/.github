@@ -3166,6 +3166,48 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach({ 
     const res2 = validateGradleContent(gradleParenClosure, 'android/build.gradle', { hasKotlinSources: true });
     assert.equal(res2.ok, false);
   });
+
+  it('resolves named closure parameters in compileOptions and kotlinOptions blocks', () => {
+    const compliant = `
+android {
+  compileOptions { opts ->
+    opts.sourceCompatibility = JavaVersion.VERSION_21
+    opts.targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(compliant, 'android/build.gradle', { hasKotlinSources: false }).ok, true);
+
+    const conflicting = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+  compileOptions { opts ->
+    opts.sourceCompatibility = JavaVersion.VERSION_17
+    opts.targetCompatibility = JavaVersion.VERSION_17
+  }
+}
+`;
+    assert.equal(validateGradleContent(conflicting, 'android/build.gradle', { hasKotlinSources: false }).ok, false);
+
+    const conflictingKotlin = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+  kotlinOptions { opts ->
+    opts.jvmTarget = '17'
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+`;
+    assert.equal(validateGradleContent(conflictingKotlin, 'android/build.gradle', { hasKotlinSources: true }).ok, false);
+  });
 });
 
 describe('checkGradleFile', () => {
