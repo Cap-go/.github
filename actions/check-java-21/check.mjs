@@ -2252,7 +2252,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
       return;
     }
     const bodyEnd = bodyStart + body.length;
-    if (requireKotlinOptions && !/\b(?:kotlinOptions|compilerOptions)\b/.test(scan.slice(bodyStart, bodyEnd))) {
+    if (requireKotlinOptions && !/\b(?:kotlinOptions|compilerOptions|getKotlinOptions|getCompilerOptions)\b/.test(scan.slice(bodyStart, bodyEnd))) {
       return;
     }
     const chainHeader = stripped.slice(matchIndex, openBraceIndex);
@@ -3435,9 +3435,18 @@ export function collectJvmTargetWrites(stripped, masked) {
       }
     }
 
+    const matchesClosureOptions = (optionsProp) =>
+      enclosing.some(
+        (r) =>
+          typeof r.closureParam === 'string' &&
+          r.closureParam.length > 0 &&
+          normReceiver === `${r.closureParam}.${optionsProp}`,
+      );
+
     if (
       normReceiver === 'android.kotlinOptions' ||
       normReceiver === 'kotlinOptions' ||
+      matchesClosureOptions('kotlinOptions') ||
       enclosing.some((r) => /\bkotlinOptions(?:\s*\(\s*\)|\s*\()?\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
     ) {
       return { key: 'ext:android.kotlinOptions', taskType: null };
@@ -3445,6 +3454,7 @@ export function collectJvmTargetWrites(stripped, masked) {
     if (
       normReceiver === 'kotlin.compilerOptions' ||
       normReceiver === 'compilerOptions' ||
+      matchesClosureOptions('compilerOptions') ||
       enclosing.some((r) => /\bcompilerOptions(?:\s*\(\s*\)|\s*\()?\s*\{\s*$/.test(stripped.slice(Math.max(0, r.start - 40), r.start)))
     ) {
       return { key: 'ext:kotlin.compilerOptions', taskType: null };
