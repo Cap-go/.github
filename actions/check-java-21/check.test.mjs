@@ -4380,4 +4380,74 @@ kotlin {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('collects JavaBean getter accessor toolchain and compilerOptions writes', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-accessor-getters-'));
+    try {
+      const groovyFile = path.join(dir, 'build.gradle');
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion = JavaLanguageVersion.of(21)
+  }
+}
+java.getToolchain().getLanguageVersion().set(JavaLanguageVersion.of(17))
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+kotlin.getCompilerOptions().getJvmTarget().set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java.getToolchain().getLanguageVersion().set(JavaLanguageVersion.of(21))
+`,
+      );
+      const valid = checkGradleFile(groovyFile);
+      assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

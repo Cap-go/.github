@@ -990,8 +990,10 @@ function collectPropertyFluentChainWrites(stripped, propertyName, masked, wantCo
     ? new Set(['convention', 'unsetConvention'])
     : new Set([...PROPERTY_PROVIDER_WRITE_METHODS, 'unset']);
   const chainStartMethods = [...PROPERTY_FLUENT_CHAIN_METHODS].join('|');
+  const getterName = `get${propertyName[0].toUpperCase()}${propertyName.slice(1)}`;
+  const propAccessPattern = String.raw`(?:${createIdentifierBoundaryPattern(propertyName)}|${createIdentifierBoundaryPattern(getterName)}\s*\(\s*\))`;
   const startMarker = new RegExp(
-    String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*(${chainStartMethods})(?:\s*\(|[ \t]+(?![=(\s]))`,
+    String.raw`${propAccessPattern}\s*\??\.\s*(${chainStartMethods})(?:\s*\(|[ \t]+(?![=(\s]))`,
     'g',
   );
 
@@ -1507,7 +1509,15 @@ export function normalizeDottedReceiverPrefix(before) {
 export function hasDottedReceiverBefore(stripped, index, receiverWithDot) {
   const before = normalizeDottedReceiverPrefix(stripped.slice(0, index));
   const escaped = receiverWithDot.replace(/\./g, '\\??\\.');
-  return new RegExp(String.raw`(?:^|[^\w.?])(?:[\w]+\??\.)*${escaped}$`).test(before);
+  if (new RegExp(String.raw`(?:^|[^\w.?])(?:[\w]+\??\.)*${escaped}$`).test(before)) {
+    return true;
+  }
+  const normalizedChain = explicitReceiverChainBefore(stripped, index);
+  if (normalizedChain === null) {
+    return false;
+  }
+  const suffix = receiverWithDot.endsWith('.') ? receiverWithDot.slice(0, -1) : receiverWithDot;
+  return normalizedChain === suffix || normalizedChain.endsWith(`.${suffix}`);
 }
 
 /**
@@ -1517,11 +1527,23 @@ export function hasDottedReceiverBefore(stripped, index, receiverWithDot) {
  */
 export function explicitReceiverChainBefore(stripped, index) {
   const before = normalizeDottedReceiverPrefix(stripped.slice(0, index));
-  const match = before.match(/(?:^|[^\w.?])([\w]+(?:\??\.[\w]+)*)\??\.$/);
+  const match = before.match(
+    /(?:^|[^\w.?])([\w]+(?:\s*\(\s*\))?(?:\??\.[\w]+(?:\s*\(\s*\))?)*)\??\.$/,
+  );
   if (!match) {
     return null;
   }
-  return match[1].replace(/\?\./g, '.');
+  return match[1]
+    .replace(/\?\./g, '.')
+    .split('.')
+    .map((segment) => {
+      const getterMatch = segment.match(/^get([A-Z]\w*)\s*\(\s*\)$/);
+      if (getterMatch) {
+        return getterMatch[1][0].toLowerCase() + getterMatch[1].slice(1);
+      }
+      return segment;
+    })
+    .join('.');
 }
 
 const JAVA_COMPAT_ALLOWED_RECEIVERS = new Set([
