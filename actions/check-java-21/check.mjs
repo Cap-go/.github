@@ -87,6 +87,8 @@ function createPropertySetMarkerRe(propertyName) {
   return new RegExp(String.raw`\b${propertyName}\s*\.\s*set\s*\(`, 'g');
 }
 
+const PROPERTY_PROVIDER_WRITE_METHODS = ['set', 'value', 'convention'];
+
 /**
  * @param {string} after text immediately following a setter name
  * @returns {string | null}
@@ -921,6 +923,32 @@ export function collectPropertySetWrites(stripped, propertyName, masked) {
 }
 
 /**
+ * Gradle Property writes via .set(...), .value(...), or .convention(...).
+ * @param {string} stripped
+ * @param {string} propertyName
+ * @param {string} [masked]
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function collectPropertyProviderWrites(stripped, propertyName, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  const writes = [];
+
+  for (const method of PROPERTY_PROVIDER_WRITE_METHODS) {
+    const marker = new RegExp(String.raw`\b${propertyName}\s*\.\s*${method}\s*\(`, 'g');
+    for (const match of scan.matchAll(marker)) {
+      const openParenIndex = match.index + match[0].length - 1;
+      const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
+      if (inner !== null) {
+        writes.push({ index: match.index, expression: normalizeExpression(inner) });
+      }
+    }
+  }
+
+  writes.sort((left, right) => left.index - right.index);
+  return writes;
+}
+
+/**
  * @param {string} stripped
  * @param {string} propertyName
  * @returns {{ index: number, expression: string }[]}
@@ -1545,7 +1573,7 @@ export function collectJavaToolchainPropertyChainDeclarations(stripped, masked) 
   const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
   const writes = [
     ...collectIdentifierAssignmentWrites(stripped, 'languageVersion', scan),
-    ...collectPropertySetWrites(stripped, 'languageVersion', scan),
+    ...collectPropertyProviderWrites(stripped, 'languageVersion', scan),
     ...collectPropertyMethodCallWrites(stripped, 'languageVersion', scan),
     ...collectJavaBeanSetterWrites(stripped, 'setLanguageVersion', scan),
   ];
@@ -1631,7 +1659,7 @@ export function collectJavaBlockToolchainPropertyChainDeclarations(stripped, mas
     const nestedExtRanges = collectBlockBodyRanges(javaBody, javaBodyMasked, /\bext\s*\{/g);
     const writes = [
       ...collectIdentifierAssignmentWrites(javaBody, 'languageVersion', javaBodyMasked),
-      ...collectPropertySetWrites(javaBody, 'languageVersion', javaBodyMasked),
+      ...collectPropertyProviderWrites(javaBody, 'languageVersion', javaBodyMasked),
       ...collectPropertyMethodCallWrites(javaBody, 'languageVersion', javaBodyMasked),
       ...collectJavaBeanSetterWrites(javaBody, 'setLanguageVersion', javaBodyMasked),
     ];
@@ -1906,7 +1934,7 @@ export function collectLanguageVersionWrites(blockBody, masked) {
   const blockMasked = masked ?? maskStringLiterals(blockBody);
   const writes = [
     ...collectIdentifierAssignmentWrites(blockBody, 'languageVersion', blockMasked),
-    ...collectPropertySetWrites(blockBody, 'languageVersion', blockMasked),
+    ...collectPropertyProviderWrites(blockBody, 'languageVersion', blockMasked),
     ...collectJavaBeanSetterWrites(blockBody, 'setLanguageVersion', blockMasked),
   ];
 
@@ -2075,7 +2103,7 @@ export function collectJvmTargetWrites(stripped, masked) {
   const writes = [];
 
   writes.push(...collectIdentifierAssignmentWrites(stripped, 'jvmTarget', masked));
-  writes.push(...collectPropertySetWrites(stripped, 'jvmTarget', masked));
+  writes.push(...collectPropertyProviderWrites(stripped, 'jvmTarget', masked));
   writes.push(...collectPropertyMethodCallWrites(stripped, 'jvmTarget', masked));
   writes.push(...collectJavaBeanSetterWrites(stripped, 'setJvmTarget', masked));
 

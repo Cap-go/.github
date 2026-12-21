@@ -1831,6 +1831,72 @@ wrong.java.toolchain.languageVersion = JavaLanguageVersion.of(21)
     assert.match(result.message, /jvmTarget|Kotlin/i);
   });
 
+  it('fails Kotlin when compilerOptions uses jvmTarget.value with JVM_17', () => {
+    const content = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+  compilerOptions {
+    jvmTarget.value(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+  }
+}
+`;
+    const result = validateGradleContent(content, { kotlinDsl: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|JVM 21|Kotlin/i);
+  });
+
+  it('passes Kotlin when compilerOptions uses jvmTarget.value with JVM_21', () => {
+    const content = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.value(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content, { kotlinDsl: true }).ok, true);
+  });
+
+  it('fails Kotlin on languageVersion.value with Java 17 inside jvmToolchain block', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain {
+    languageVersion.value(JavaLanguageVersion.of(17))
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions { jvmTarget = '21' }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /java toolchain|jvmToolchain|Java 21/i);
+  });
+
   it('fails Kotlin on java block toolchain.languageVersion property chain with Java 17', () => {
     const content = `
 plugins { id 'kotlin-android' }
