@@ -1875,12 +1875,21 @@ function buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd) {
  */
 function findTrailingClosureOpenBraceInArgList(stripped, openParenIndex, innerLength, scan) {
   const argsStart = openParenIndex + 1;
-  const argsEnd = argsStart + innerLength;
+  let effectiveEnd = argsStart + innerLength;
+  while (effectiveEnd > argsStart && /\s/.test(stripped[effectiveEnd - 1])) {
+    effectiveEnd--;
+  }
+  if (effectiveEnd > argsStart && scan[effectiveEnd - 1] === ',') {
+    effectiveEnd--;
+    while (effectiveEnd > argsStart && /\s/.test(stripped[effectiveEnd - 1])) {
+      effectiveEnd--;
+    }
+  }
   let parenDepth = 0;
   let braceDepth = 0;
   let bracketDepth = 0;
   let lastArgStart = argsStart;
-  for (let i = argsStart; i < argsEnd; i++) {
+  for (let i = argsStart; i < effectiveEnd; i++) {
     const ch = scan[i];
     if (ch === '(') parenDepth++;
     else if (ch === ')') parenDepth--;
@@ -1893,14 +1902,14 @@ function findTrailingClosureOpenBraceInArgList(stripped, openParenIndex, innerLe
     }
   }
   const argPos = skipAllWhitespace(stripped, lastArgStart);
-  if (argPos >= argsEnd) {
+  if (argPos >= effectiveEnd) {
     return -1;
   }
   let braceIndex = -1;
   if (stripped[argPos] === '{') {
     braceIndex = argPos;
   } else {
-    const tail = stripped.slice(argPos, argsEnd);
+    const tail = stripped.slice(argPos, effectiveEnd);
     const actionMatch = tail.match(
       /^(?:org\.gradle\.api\.)?Action(?:\s*<[^>]*>)?(?:\s*\(\s*\)|\s*\()?\s*\{/,
     );
@@ -1916,10 +1925,10 @@ function findTrailingClosureOpenBraceInArgList(stripped, openParenIndex, innerLe
     return -1;
   }
   let afterBody = skipAllWhitespace(stripped, braceIndex + body.length + 2);
-  if (afterBody < argsEnd && stripped[afterBody] === ')') {
+  if (afterBody < effectiveEnd && stripped[afterBody] === ')') {
     afterBody = skipAllWhitespace(stripped, afterBody + 1);
   }
-  return afterBody === argsEnd ? braceIndex : -1;
+  return afterBody === effectiveEnd ? braceIndex : -1;
 }
 
 export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
