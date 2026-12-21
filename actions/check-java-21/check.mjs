@@ -2036,13 +2036,18 @@ export function collectAllJavaToolchainDeclarations(
     }
     const blockMasked = maskStringLiterals(decl.body, maskOptions);
     const writes = collectLanguageVersionWrites(decl.body, blockMasked);
-    if (writes.length > 0 && writes.every((write) => write.isConvention === true)) {
+    if (writes.length === 0) {
+      return { ...decl, missingLanguageVersion: true };
+    }
+    if (writes.every((write) => write.isConvention === true)) {
       return { ...decl, isConvention: true };
     }
     return decl;
   });
-  const explicitCombined = tagged.filter((decl) => !decl.isConvention);
-  return explicitCombined.length > 0 ? explicitCombined : tagged;
+  const withLanguageVersion = tagged.filter((decl) => !decl.missingLanguageVersion);
+  const candidateDecls = withLanguageVersion.length > 0 ? withLanguageVersion : tagged;
+  const explicitCombined = candidateDecls.filter((decl) => !decl.isConvention);
+  return explicitCombined.length > 0 ? explicitCombined : candidateDecls;
 }
 
 /**

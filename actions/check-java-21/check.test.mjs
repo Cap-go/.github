@@ -3107,6 +3107,29 @@ android {
     const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: false });
     assert.equal(result.ok, true);
   });
+
+  it('passes when java toolchain languageVersion.convention(21) and vendor are in separate blocks', () => {
+    const gradle = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(21))
+  }
+}
+java {
+  toolchain {
+    vendor.set(JvmVendorSpec.ADOPTIUM)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: false });
+    assert.equal(result.ok, true);
+  });
 });
 
 describe('checkGradleFile', () => {
