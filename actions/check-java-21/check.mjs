@@ -414,22 +414,48 @@ export function validateJavaLanguageVersionExpression(expression) {
 
 /**
  * @param {string} blockBody
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function collectLanguageVersionWrites(blockBody) {
+  /** @type {{ index: number, expression: string }[]} */
+  const writes = [];
+
+  for (const match of blockBody.matchAll(createIdentifierAssignmentRe('languageVersion'))) {
+    writes.push({ index: match.index, expression: normalizeExpression(match[1]) });
+  }
+
+  const setMarker = /\blanguageVersion\.set\s*\(/g;
+  for (const match of blockBody.matchAll(setMarker)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const inner = extractBalancedParenContent(blockBody, openParenIndex);
+    if (inner !== null) {
+      writes.push({ index: match.index, expression: normalizeExpression(inner) });
+    }
+  }
+
+  writes.sort((left, right) => left.index - right.index);
+  return writes;
+}
+
+/**
+ * @param {string} blockBody
  * @returns {{ ok: true, version: '21' } | { ok: false, reason: string, version?: string }}
  */
 export function validateJvmToolchainBlockBody(blockBody) {
-  const languageVersions = [];
-  for (const match of blockBody.matchAll(createIdentifierAssignmentRe('languageVersion'))) {
-    languageVersions.push(normalizeExpression(match[1]));
-  }
-  for (const inner of collectPropertySetArguments(blockBody, 'languageVersion')) {
-    languageVersions.push(normalizeExpression(inner));
-  }
+  const writes = collectLanguageVersionWrites(blockBody);
 
-  if (languageVersions.length === 0) {
+  if (writes.length === 0) {
     return { ok: false, reason: 'missing_language_version' };
   }
 
-  return validateJavaLanguageVersionExpression(languageVersions.at(-1));
+  for (const write of writes) {
+    const result = validateJavaLanguageVersionExpression(write.expression);
+    if (!result.ok) {
+      return result;
+    }
+  }
+
+  return { ok: true, version: '21' };
 }
 
 /**

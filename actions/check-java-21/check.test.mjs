@@ -173,6 +173,20 @@ kotlin {
     assert.match(validateGradleContent(content).message, /jvmToolchain/);
   });
 
+  it('fails when languageVersion assignment overrides earlier set to 21', () => {
+    const content = `${kotlinToolchainBase}
+kotlin {
+  jvmToolchain {
+    languageVersion.set(JavaLanguageVersion.of(21))
+    languageVersion = JavaLanguageVersion.of(17)
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmToolchain|Java 21/i);
+  });
+
   it('passes jvmToolchain block with languageVersion.set JavaLanguageVersion.of(21)', () => {
     const content = `${kotlinToolchainBase}
 kotlin {
