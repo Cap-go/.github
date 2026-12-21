@@ -1991,8 +1991,19 @@ export function collectAllJavaToolchainDeclarations(
     ...collectJavaToolchainPropertyChainDeclarations(stripped, masked),
     ...collectJavaBlockToolchainPropertyChainDeclarations(stripped, masked, maskOptions),
   ];
-  const explicitCombined = combined.filter((decl) => !decl.isConvention);
-  return explicitCombined.length > 0 ? explicitCombined : combined;
+  const tagged = combined.map((decl) => {
+    if (decl.kind !== 'block') {
+      return decl;
+    }
+    const blockMasked = maskStringLiterals(decl.body, maskOptions);
+    const writes = collectLanguageVersionWrites(decl.body, blockMasked);
+    if (writes.length > 0 && writes.every((write) => write.isConvention === true)) {
+      return { ...decl, isConvention: true };
+    }
+    return decl;
+  });
+  const explicitCombined = tagged.filter((decl) => !decl.isConvention);
+  return explicitCombined.length > 0 ? explicitCombined : tagged;
 }
 
 /**
@@ -2431,8 +2442,21 @@ export function collectJvmToolchainDeclarations(stripped, masked, maskOptions = 
     isJvmToolchainInKotlinScope(stripped, scan, declaration.index, maskOptions),
   );
 
-  scoped.sort((left, right) => left.index - right.index);
-  return scoped;
+  const tagged = scoped.map((decl) => {
+    if (decl.kind !== 'block') {
+      return decl;
+    }
+    const blockMasked = maskStringLiterals(decl.body, maskOptions);
+    const writes = collectLanguageVersionWrites(decl.body, blockMasked);
+    if (writes.length > 0 && writes.every((write) => write.isConvention === true)) {
+      return { ...decl, isConvention: true };
+    }
+    return decl;
+  });
+  const explicitScoped = tagged.filter((decl) => !decl.isConvention);
+  const effective = explicitScoped.length > 0 ? explicitScoped : tagged;
+  effective.sort((left, right) => left.index - right.index);
+  return effective;
 }
 
 /**
