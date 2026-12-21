@@ -683,6 +683,48 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
     assert.equal(validateGradleContent(content).ok, true);
   });
 
+  const java21CompileKts = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+
+  it('fails apply(plugin = org.jetbrains.kotlin.android) without jvmTarget', () => {
+    const content = `
+apply(plugin = "org.jetbrains.kotlin.android")
+${java21CompileKts}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
+  it('passes apply(plugin = org.jetbrains.kotlin.android) with jvmTarget.set JVM_21', () => {
+    const content = `
+apply(plugin = "org.jetbrains.kotlin.android")
+${java21CompileKts}
+kotlin {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails apply(plugin: kotlin-android) without jvmTarget', () => {
+    const content = `
+apply(plugin: 'kotlin-android')
+${java21CompileKts}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
   it('fails Kotlin plugin with jvmTarget 17', () => {
     const content = `
 plugins {

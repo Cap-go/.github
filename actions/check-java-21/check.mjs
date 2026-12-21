@@ -13,7 +13,8 @@ const JAVA_LANGUAGE_VERSION_EXACT_21_RE =
 const JAVA_LANGUAGE_VERSION_EXACT_OTHER_RE =
   /^(?:org\.gradle\.jvm\.toolchain\.)?JavaLanguageVersion\.of\s*\(\s*(\d+)\s*\)$/;
 
-const KOTLIN_PLUGIN_ID_RE = /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b/i;
+const KOTLIN_PLUGIN_ID_RE =
+  /\bkotlin-android\b|org\.jetbrains\.kotlin\.(?:android|jvm)\b/i;
 const KOTLIN_VERSION_CATALOG_ALIAS_RE =
   /\balias\s*\([^)]*kotlin[^)]*android[^)]*\)/i;
 const KOTLIN_BLOCK_RE = /\bkotlin\s*\{/;
@@ -327,11 +328,33 @@ export function parseQuotedStringLiteral(stripped, index) {
 }
 
 /**
+ * @param {string} callBody
+ * @returns {boolean}
+ */
+function kotlinPluginIdFromApplyPluginArgument(callBody) {
+  const pluginParam = callBody.match(/\bplugin\s*[=:]\s*/);
+  if (!pluginParam || pluginParam.index === undefined) {
+    return false;
+  }
+  const afterParam = callBody.slice(pluginParam.index + pluginParam[0].length);
+  const literal = parseQuotedStringLiteral(afterParam, 0);
+  return Boolean(literal && KOTLIN_PLUGIN_ID_RE.test(literal.value));
+}
+
+/**
  * @param {string} stripped
  * @param {string} masked
  * @returns {boolean}
  */
 function detectKotlinPluginDeclarations(stripped, masked) {
+  for (const match of masked.matchAll(/\bapply\s*\(/g)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    if (inner !== null && kotlinPluginIdFromApplyPluginArgument(inner)) {
+      return true;
+    }
+  }
+
   for (const match of masked.matchAll(/\bapply\s+plugin\b/g)) {
     let pos = match.index + match[0].length;
     pos = skipHorizontalWhitespace(stripped, pos);
