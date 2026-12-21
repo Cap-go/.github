@@ -686,12 +686,12 @@ function gradleStatementText(stripped, statementStart) {
     } else if (ch === ']') {
       bracketDepth = Math.max(0, bracketDepth - 1);
     } else if (
-      ch === '\n' &&
+      (ch === '\n' || ch === ';') &&
       parenDepth === 0 &&
       braceDepth === 0 &&
       bracketDepth === 0
     ) {
-      return stripped.slice(statementStart, i);
+      return stripped.slice(statementStart, ch === ';' ? i : i);
     }
     i += 1;
   }
@@ -779,7 +779,7 @@ function detectKotlinPluginDeclarations(stripped, masked) {
       continue;
     }
     const literal = parsePluginQuotedStringLiteral(inner, 0);
-    if (literal && /^android$/i.test(literal.value.trim())) {
+    if (literal && /^(?:android|jvm)$/i.test(literal.value.trim())) {
       if (!gradleStatementHasApplyFalse(stripped, match.index)) {
         return true;
       }
@@ -956,6 +956,7 @@ export function isKotlinDslGradlePath(gradlePath) {
  */
 export function stripComments(code, options = {}) {
   const nestedBlockComments = options.nestedBlockComments === true;
+  const groovySlashyStrings = options.groovySlashyStrings !== false;
   let result = '';
   let i = 0;
   const len = code.length;
@@ -981,14 +982,14 @@ export function stripComments(code, options = {}) {
       continue;
     }
 
-    if (ch === '$' && next === '/') {
+    if (groovySlashyStrings && ch === '$' && next === '/') {
       const end = endOfDollarSlashyString(code, i) ?? len;
       result += code.slice(i, end);
       i = end;
       continue;
     }
 
-    if (isLikelySlashyStringStart(code, i)) {
+    if (groovySlashyStrings && isLikelySlashyStringStart(code, i)) {
       const end = endOfSlashyString(code, i);
       result += code.slice(i, end);
       i = end;
@@ -1182,12 +1183,25 @@ export function validateExactJvmTargetExpression(raw) {
  * @param {string} masked
  * @returns {{ start: number, end: number }[]}
  */
+export function collectAndroidBlockRanges(stripped, masked) {
+  return collectBlockBodyRanges(stripped, masked, /\bandroid\s*\{/g);
+}
+
 export function collectCompileOptionsBlockRanges(stripped, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
+  const androidRanges = collectAndroidBlockRanges(stripped, masked);
+  const spoofRanges = collectExcludedKotlinSpoofBlockRanges(stripped, masked);
   /** @type {{ start: number, end: number }[]} */
   const ranges = [];
 
   for (const match of scan.matchAll(/\bcompileOptions\s*\{/g)) {
+    const blockStart = match.index;
+    if (!androidRanges.some((range) => blockStart >= range.start && blockStart < range.end)) {
+      continue;
+    }
+    if (spoofRanges.some((range) => blockStart >= range.start && blockStart < range.end)) {
+      continue;
+    }
     const openBraceIndex = match.index + match[0].length - 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
@@ -1248,6 +1262,8 @@ const JAVA_COMPAT_ALLOWED_RECEIVERS = new Set([
   'compileOptions',
   'delegate.compileOptions',
   'android.compileOptions',
+  'project.android.compileOptions',
+  'project.compileOptions',
 ]);
 
 const JVM_TARGET_ALLOWED_RECEIVERS = new Set([
@@ -1261,6 +1277,8 @@ const JVM_TARGET_ALLOWED_RECEIVERS = new Set([
   'delegate.compilerOptions',
   'android.kotlinOptions',
   'kotlin.compilerOptions',
+  'project.android.kotlinOptions',
+  'project.kotlin.compilerOptions',
 ]);
 
 const LANGUAGE_VERSION_ALLOWED_RECEIVERS = new Set([
@@ -1272,6 +1290,19 @@ const LANGUAGE_VERSION_ALLOWED_RECEIVERS = new Set([
   'delegate.toolchain',
   'java',
   'kotlin',
+  'project.java',
+  'project.kotlin',
+]);
+
+const JVM_TOOLCHAIN_DECLARATION_ALLOWED_RECEIVERS = new Set([
+  'kotlin',
+  'java',
+  'this',
+  'it',
+  'delegate',
+  'options',
+  'project.kotlin',
+  'project.java',
 ]);
 
 /**
@@ -1287,7 +1318,10 @@ function isAllowedExplicitReceiver(receiver, allowed) {
 }
 
 export function hasCompileOptionsReceiverBefore(stripped, index) {
-  return hasDottedReceiverBefore(stripped, index, 'compileOptions.');
+  return (
+    hasDottedReceiverBefore(stripped, index, 'compileOptions.') ||
+    hasDottedReceiverBefore(stripped, index, 'project.android.compileOptions.')
+  );
 }
 
 /**
@@ -1447,8 +1481,21 @@ export function isWriteInKotlinJvmTargetScope(stripped, masked, index) {
     hasDottedReceiverBefore(stripped, index, 'kotlinOptions.') ||
     hasDottedReceiverBefore(stripped, index, 'compilerOptions.') ||
     hasDottedReceiverBefore(stripped, index, 'android.kotlinOptions.') ||
-    hasDottedReceiverBefore(stripped, index, 'kotlin.compilerOptions.')
+    hasDottedReceiverBefore(stripped, index, 'kotlin.compilerOptions.') ||
+    hasDottedReceiverBefore(stripped, index, 'project.android.kotlinOptions.') ||
+    hasDottedReceiverBefore(stripped, index, 'project.kotlin.compilerOptions.')
   );
+}
+
+/**
+ * @param {string | null} receiver
+ * @returns {boolean}
+ */
+function isAllowedJvmToolchainDeclarationReceiver(receiver) {
+  if (receiver === null) {
+    return true;
+  }
+  return JVM_TOOLCHAIN_DECLARATION_ALLOWED_RECEIVERS.has(receiver);
 }
 
 /**
@@ -1462,14 +1509,21 @@ export function isJvmToolchainInKotlinScope(stripped, masked, index) {
     return false;
   }
 
+  const receiver = explicitReceiverChainBefore(stripped, index);
+
   if (indexInsideRanges(index, collectKotlinConfigBlockRanges(stripped, masked))) {
+    return isAllowedJvmToolchainDeclarationReceiver(receiver);
+  }
+
+  if (receiver === null) {
+    return false;
+  }
+
+  if (isAllowedJvmToolchainDeclarationReceiver(receiver)) {
     return true;
   }
 
-  return (
-    hasDottedReceiverBefore(stripped, index, 'kotlin.jvmToolchain') ||
-    hasDottedReceiverBefore(stripped, index, 'kotlin.')
-  );
+  return hasDottedReceiverBefore(stripped, index, 'kotlin.jvmToolchain');
 }
 
 /**
@@ -1640,7 +1694,11 @@ export function collectLanguageVersionWrites(blockBody, masked) {
     ...collectJavaBeanSetterWrites(blockBody, 'setLanguageVersion', blockMasked),
   ];
 
+  const nestedSpoofRanges = collectBlockBodyRanges(blockBody, blockMasked, /\bext\s*\{/g);
   const scoped = writes.filter((write) => {
+    if (indexInsideRanges(write.index, nestedSpoofRanges)) {
+      return false;
+    }
     const receiver = explicitReceiverChainBefore(blockBody, write.index);
     return isAllowedExplicitReceiver(receiver, LANGUAGE_VERSION_ALLOWED_RECEIVERS);
   });
@@ -1819,7 +1877,18 @@ export function collectExplicitJvmTargetVersions(stripped, masked) {
  * @param {string} stripped
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
-export function validateKotlinJvmTarget(stripped, masked, maskOptions) {
+/**
+ * @param {string | undefined} gradlePath
+ * @returns {string}
+ */
+function gradleFileMessageLabel(gradlePath) {
+  if (gradlePath !== undefined && gradlePath.trim() !== '') {
+    return gradlePath.trim();
+  }
+  return 'the Gradle build file';
+}
+
+export function validateKotlinJvmTarget(stripped, masked, maskOptions, gradlePath) {
   const explicit = collectExplicitJvmTargetVersions(stripped, masked);
 
   if (explicit.length > 0) {
@@ -1840,7 +1909,7 @@ export function validateKotlinJvmTarget(stripped, masked, maskOptions) {
   return {
     ok: false,
     message:
-      'Kotlin is used in android/build.gradle; set jvmTarget to 21 (e.g. jvmTarget = "21", JvmTarget.JVM_21, or jvmToolchain(21)).',
+      `Kotlin is used in ${gradleFileMessageLabel(gradlePath)}; set jvmTarget to 21 (e.g. jvmTarget = "21", JvmTarget.JVM_21, or jvmToolchain(21)).`,
   };
 }
 
@@ -1849,8 +1918,10 @@ export function validateKotlinJvmTarget(stripped, masked, maskOptions) {
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
 export function validateGradleContent(content, options = {}) {
+  const gradlePath = options.gradlePath;
   const stripped = stripComments(content, {
     nestedBlockComments: options.kotlinDsl === true,
+    groovySlashyStrings: options.kotlinDsl !== true,
   });
   const maskOptions = { groovySlashyStrings: options.kotlinDsl !== true };
   const masked = maskStringLiterals(stripped, maskOptions);
@@ -1858,8 +1929,7 @@ export function validateGradleContent(content, options = {}) {
   if (!/\bcompileOptions\b/.test(masked)) {
     return {
       ok: false,
-      message:
-        'android/build.gradle must define compileOptions with Java 21 sourceCompatibility and targetCompatibility.',
+      message: `${gradleFileMessageLabel(gradlePath)} must define compileOptions with Java 21 sourceCompatibility and targetCompatibility.`,
     };
   }
 
@@ -1879,7 +1949,7 @@ export function validateGradleContent(content, options = {}) {
   }
 
   if (usesKotlin(stripped, masked)) {
-    const kotlinResult = validateKotlinJvmTarget(stripped, masked, maskOptions);
+    const kotlinResult = validateKotlinJvmTarget(stripped, masked, maskOptions, gradlePath);
     if (!kotlinResult.ok) {
       return kotlinResult;
     }
@@ -1901,11 +1971,16 @@ export function checkGradleFile(gradlePath) {
   }
 
   const content = fs.readFileSync(gradlePath, 'utf8');
-  return validateGradleContent(content, { kotlinDsl: isKotlinDslGradlePath(gradlePath) });
+  return validateGradleContent(content, {
+    kotlinDsl: isKotlinDslGradlePath(gradlePath),
+    gradlePath,
+  });
 }
 
 function main() {
-  const gradlePath = process.env.GRADLE_PATH ?? 'android/build.gradle';
+  const envPath = process.env.GRADLE_PATH;
+  const gradlePath =
+    envPath !== undefined && envPath.trim() !== '' ? envPath.trim() : 'android/build.gradle';
   const result = checkGradleFile(gradlePath);
 
   if (!result.ok) {

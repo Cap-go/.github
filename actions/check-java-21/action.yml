@@ -20,5 +20,5 @@ runs:
     - name: Validate Java 21 in Android Gradle config
       shell: bash
       env:
-        GRADLE_PATH: ${{ inputs.gradle-path }}
+        GRADLE_PATH: ${{ inputs.gradle-path == '' && 'android/build.gradle' || inputs.gradle-path }}
       run: node "${{ github.action_path }}/check.mjs"

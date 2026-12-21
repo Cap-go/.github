@@ -288,13 +288,15 @@ still outer
     const groovyContent = `
 android {
   compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    /* outer
+    /* inner */
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+    tail */
   }
 }
-/* outer
-/* inner */
-sourceCompatibility = JavaVersion.VERSION_21
-targetCompatibility = JavaVersion.VERSION_21
-tail */
 `;
     const result = validateGradleContent(groovyContent, { kotlinDsl: false });
     assert.equal(result.ok, false);
@@ -455,7 +457,7 @@ android {
     assert.match(result.message, /jvmTarget|Kotlin/i);
   });
 
-  it('ignores def local shadowing sourceCompatibility inside compileOptions', () => {
+  it('fails when def locals shadow compileOptions without real assignments', () => {
     const content = `
 android {
   compileOptions {
@@ -1640,6 +1642,128 @@ kotlin {
     assert.equal(result.ok, false);
   });
 
+});
+
+describe('review thread regressions b6e7f03', () => {
+  it('accepts project.android.compileOptions Java 21 assignments', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+project.android.compileOptions.sourceCompatibility = JavaVersion.VERSION_21
+project.android.compileOptions.targetCompatibility = JavaVersion.VERSION_21
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails compileOptions only declared inside ext block', () => {
+    const content = `
+ext {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+android {
+  compileOptions {
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('reports gradle path in Kotlin jvmTarget error message', () => {
+    const result = validateGradleContent(
+      `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+plugins { id 'kotlin-android' }
+`,
+      { gradlePath: 'plugin/android/build.gradle.kts', kotlinDsl: true },
+    );
+    assert.equal(result.ok, false);
+    assert.match(result.message, /plugin\/android\/build\.gradle\.kts/);
+  });
+
+  it('ignores languageVersion inside nested ext within jvmToolchain block', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain {
+    ext {
+      languageVersion = JavaLanguageVersion.of(21)
+    }
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions { jvmTarget = '21' }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('treats semicolon-separated apply false as not applying first kotlin id', () => {
+    const content = `
+plugins {
+  id 'org.jetbrains.kotlin.android' apply false;
+  id 'com.android.library'
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('detects kotlin jvm plugin shorthand as Kotlin module', () => {
+    const missingJvm = validateGradleContent(`
+plugins {
+  kotlin("jvm")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`);
+    assert.equal(missingJvm.ok, false);
+    assert.match(missingJvm.message, /jvmTarget|Kotlin/i);
+  });
+
+  it('does not treat metadata.jvmToolchain call as valid toolchain', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+def metadata = [:]
+metadata.jvmToolchain(21)
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions { jvmTarget = '21' }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
 });
 
 describe('checkGradleFile', () => {
