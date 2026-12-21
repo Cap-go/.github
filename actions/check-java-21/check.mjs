@@ -1034,23 +1034,40 @@ function collectPropertyFluentChainWrites(stripped, propertyName, masked, wantCo
       const nextCall = tail.match(
         new RegExp(String.raw`^\??\.\s*(${chainStartMethods})\s*\(`),
       );
-      if (!nextCall) {
+      if (nextCall) {
+        const nextMethod = nextCall[1];
+        const nextOpenParen = dotPos + nextCall[0].length - 1;
+        const nextInner = extractBalancedParenContent(stripped, nextOpenParen, scan);
+        if (nextInner === null) {
+          break;
+        }
+        if (targetMethods.has(nextMethod)) {
+          writes.push({
+            index: propIndex,
+            expression: normalizeExpression(nextInner),
+            ...(wantConvention ? { isConvention: true } : {}),
+          });
+        }
+        pos = nextOpenParen + nextInner.length + 2;
+        continue;
+      }
+      const nextWsCall = tail.match(
+        new RegExp(String.raw`^\??\.\s*(${chainStartMethods})[ \t]+(?!=)`),
+      );
+      if (!nextWsCall) {
         break;
       }
-      const nextMethod = nextCall[1];
-      const nextOpenParen = dotPos + nextCall[0].length - 1;
-      const nextInner = extractBalancedParenContent(stripped, nextOpenParen, scan);
-      if (nextInner === null) {
-        break;
-      }
-      if (targetMethods.has(nextMethod)) {
+      const nextMethod = nextWsCall[1];
+      const nextArgStart = dotPos + nextWsCall[0].length;
+      const rhs = extractAssignmentRhs(stripped, nextArgStart, scan);
+      if (rhs && targetMethods.has(nextMethod)) {
         writes.push({
           index: propIndex,
-          expression: normalizeExpression(nextInner),
+          expression: normalizeExpression(rhs),
           ...(wantConvention ? { isConvention: true } : {}),
         });
       }
-      pos = nextOpenParen + nextInner.length + 2;
+      break;
     }
   }
 

@@ -3897,6 +3897,38 @@ kotlin {
 `;
     fs.writeFileSync(ktsFile, downgradedJvmTarget);
     assert.equal(checkGradleFile(ktsFile).ok, false);
+
+    const chainedWsSetDowngrade = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(21)).set JavaLanguageVersion.of(17)
+  }
+}
+`;
+    fs.writeFileSync(file, chainedWsSetDowngrade);
+    assert.equal(checkGradleFile(file).ok, false);
+
+    const chainedWsConventionDowngrade = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(21)).convention JavaLanguageVersion.of(17)
+  }
+}
+`;
+    fs.writeFileSync(file, chainedWsConventionDowngrade);
+    assert.equal(checkGradleFile(file).ok, false);
     fs.rmSync(dir, { recursive: true });
   });
 
