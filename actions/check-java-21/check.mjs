@@ -977,7 +977,7 @@ export function collectPropertyProviderWrites(stripped, propertyName, masked) {
 
   for (const method of PROPERTY_PROVIDER_WRITE_METHODS) {
     const marker = new RegExp(
-      String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\.\s*${method}\s*\(`,
+      String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*${method}\s*\(`,
       'g',
     );
     for (const match of scan.matchAll(marker)) {
@@ -2543,21 +2543,43 @@ export function collectJvmTargetWrites(stripped, masked) {
   );
   const blockRanges = collectKotlinConfigBlockRanges(stripped, masked);
   const scopeKeyForWrite = (write) => {
-    const receiver = explicitReceiverChainBefore(stripped, write.index) ?? '';
-    let innermost = null;
-    for (const range of blockRanges) {
-      if (write.index >= range.start && write.index < range.end) {
-        if (
-          innermost === null ||
-          range.end - range.start < innermost.end - innermost.start
-        ) {
-          innermost = range;
-        }
+    const rawReceiver = explicitReceiverChainBefore(stripped, write.index) ?? '';
+    const normReceiver = rawReceiver
+      .replace(/^project\./, '')
+      .replace(/^(?:this|it|delegate)\.?/, '');
+
+    const enclosing = blockRanges
+      .filter((range) => write.index >= range.start && write.index < range.end)
+      .sort((a, b) => (b.end - b.start) - (a.end - a.start));
+
+    for (const range of enclosing) {
+      const header = stripped.slice(Math.max(0, range.start - 160), range.start);
+      const namedTask = header.match(/\btasks\s*\??\.\s*(?:named|register)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/);
+      if (namedTask) {
+        return `task:named:${namedTask[2]}`;
+      }
+      if (/\btasks\s*\??\.\s*(?:withType|matching|configureEach|all)\b/.test(header)) {
+        return `task:block:${range.start}:${range.end}`;
       }
     }
-    return innermost !== null
-      ? `block:${innermost.start}:${innermost.end}|${receiver}`
-      : `receiver:${receiver}`;
+
+    if (
+      normReceiver === 'android.kotlinOptions' ||
+      normReceiver === 'kotlinOptions' ||
+      enclosing.some((r) => /\bkotlinOptions\s*\{$/.test(stripped.slice(Math.max(0, r.start - 40), r.start + 1)))
+    ) {
+      return 'ext:android.kotlinOptions';
+    }
+    if (
+      normReceiver === 'kotlin.compilerOptions' ||
+      normReceiver === 'compilerOptions' ||
+      enclosing.some((r) => /\bcompilerOptions\s*\{$/.test(stripped.slice(Math.max(0, r.start - 40), r.start + 1)))
+    ) {
+      return 'ext:kotlin.compilerOptions';
+    }
+    return enclosing.length > 0
+      ? `block:${enclosing.at(-1).start}:${enclosing.at(-1).end}`
+      : `receiver:${normReceiver}`;
   };
   const explicitScopeKeys = new Set(explicitScoped.map(scopeKeyForWrite));
   const effectiveConventions = conventionScoped.filter(

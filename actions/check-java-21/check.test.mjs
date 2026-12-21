@@ -2825,6 +2825,77 @@ tasks.named<KotlinJvmCompile>("compileReleaseKotlin") {
     assert.equal(result.ok, false);
     assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
   });
+
+  it('passes when this.jvmTarget.set(JVM_21) overrides jvmTarget.convention(JVM_17) in the same compilerOptions block', () => {
+    const gradle = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.convention(JvmTarget.JVM_17)
+    this.jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
+    assert.equal(result.ok, true);
+  });
+
+  it('passes when a second kotlin compilerOptions block explicitly overrides an earlier jvmTarget.convention(JVM_17)', () => {
+    const gradle = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.convention(JvmTarget.JVM_17)
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
+    assert.equal(result.ok, true);
+  });
+
+  it('fails when Groovy safe-navigation jvmTarget?.set(JvmTarget.JVM_17) sets JVM 17', () => {
+    const gradle = `
+plugins {
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+  compilerOptions {
+    jvmTarget?.set(JvmTarget.JVM_17)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
+  });
 });
 
 describe('checkGradleFile', () => {
