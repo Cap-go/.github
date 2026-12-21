@@ -109,6 +109,46 @@ targetCompatibility = JavaVersion.VERSION_21`;
   });
 });
 
+describe('compileOptions scoped compatibility writes', () => {
+  it('fails when Java 21 compat is only in ext extra properties', () => {
+    const content = `
+ext {
+  sourceCompatibility = JavaVersion.VERSION_21
+  targetCompatibility = JavaVersion.VERSION_21
+}
+android {
+  compileOptions {
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes android compileOptions block assignments', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes qualified android.compileOptions dotted assignments', () => {
+    const content = `
+android {
+  compileOptions {
+  }
+}
+android.compileOptions.sourceCompatibility = JavaVersion.VERSION_21
+android.compileOptions.targetCompatibility = JavaVersion.VERSION_21
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+});
+
 describe('comparison operators are not assignment writes', () => {
   it('passes with assert android.compileOptions.sourceCompatibility == VERSION_21', () => {
     const content = `
@@ -133,6 +173,36 @@ android {
 }
 if (sourceCompatibility != JavaVersion.VERSION_17) {
   println 'ok'
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes println compileOptions property read with trailing line comment', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+println android.compileOptions.sourceCompatibility // print current value
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes compileOptions property read with trailing spaces before newline', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+tasks.register('debugCompat') {
+  doLast {
+    println android.compileOptions.sourceCompatibility
+  }
 }
 `;
     assert.equal(validateGradleContent(content).ok, true);

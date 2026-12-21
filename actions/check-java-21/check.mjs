@@ -26,18 +26,25 @@ const COMPARISON_OPERATOR_PREFIX_RE = /^(?:===|!==|==|!=|<=|>=)/;
  * @param {string} after text immediately following a matched identifier
  * @returns {string | null}
  */
-export function matchAssignmentSeparator(after) {
-  const equalsAssign = after.match(/^[ \t]*=(?![=<>!])\s*/);
-  if (equalsAssign) {
-    return equalsAssign[0];
-  }
-
+/**
+ * @param {string} after text following a property or setter name
+ * @returns {string | null}
+ */
+function matchGroovyWhitespaceArgument(after) {
   const whitespace = after.match(/^[ \t]+/);
   if (!whitespace) {
     return null;
   }
 
-  const rest = after.slice(whitespace[0].length).trimStart();
+  const afterWhitespace = after.slice(whitespace[0].length);
+  const newlineIndex = afterWhitespace.search(/[\r\n]/);
+  const sameLine =
+    newlineIndex === -1 ? afterWhitespace : afterWhitespace.slice(0, newlineIndex);
+  if (sameLine.trim().length === 0) {
+    return null;
+  }
+
+  const rest = sameLine.trimStart();
   if (COMPARISON_OPERATOR_PREFIX_RE.test(rest)) {
     return null;
   }
@@ -52,6 +59,15 @@ export function matchAssignmentSeparator(after) {
   }
 
   return whitespace[0];
+}
+
+export function matchAssignmentSeparator(after) {
+  const equalsAssign = after.match(/^[ \t]*=(?![=<>!])\s*/);
+  if (equalsAssign) {
+    return equalsAssign[0];
+  }
+
+  return matchGroovyWhitespaceArgument(after);
 }
 
 /**
@@ -72,7 +88,15 @@ function matchSetterWhitespaceArgument(after) {
     return null;
   }
 
-  const rest = after.slice(whitespace[0].length).trimStart();
+  const afterWhitespace = after.slice(whitespace[0].length);
+  const newlineIndex = afterWhitespace.search(/[\r\n]/);
+  const sameLine =
+    newlineIndex === -1 ? afterWhitespace : afterWhitespace.slice(0, newlineIndex);
+  if (sameLine.trim().length === 0) {
+    return null;
+  }
+
+  const rest = sameLine.trimStart();
   if (rest.startsWith('(') || rest.startsWith('.') || rest.startsWith('?.')) {
     return null;
   }
@@ -815,6 +839,64 @@ export function validateExactJvmTargetExpression(raw) {
 
 /**
  * @param {string} stripped
+ * @param {string} masked
+ * @returns {{ start: number, end: number }[]}
+ */
+export function collectCompileOptionsBlockRanges(stripped, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  /** @type {{ start: number, end: number }[]} */
+  const ranges = [];
+
+  for (const match of scan.matchAll(/\bcompileOptions\s*\{/g)) {
+    const openBraceIndex = match.index + match[0].length - 1;
+    const body = extractBalancedBraceContent(stripped, openBraceIndex);
+    if (body !== null) {
+      ranges.push({
+        start: openBraceIndex + 1,
+        end: openBraceIndex + 1 + body.length,
+      });
+    }
+  }
+
+  return ranges;
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @returns {boolean}
+ */
+export function hasCompileOptionsReceiverBefore(stripped, index) {
+  const before = stripped.slice(0, index).replace(/[ \t]+$/g, '');
+  return /(?:^|[^\w.])(?:[\w]+\.)*compileOptions\.$/.test(before);
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @param {number} index
+ * @returns {boolean}
+ */
+export function isWriteInCompileOptionsScope(stripped, masked, index) {
+  const ranges = collectCompileOptionsBlockRanges(stripped, masked);
+  if (ranges.some((range) => index >= range.start && index < range.end)) {
+    return true;
+  }
+  return hasCompileOptionsReceiverBefore(stripped, index);
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @param {{ index: number, expression: string }[]} writes
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function filterCompileOptionsScopedWrites(stripped, masked, writes) {
+  return writes.filter((write) => isWriteInCompileOptionsScope(stripped, masked, write.index));
+}
+
+/**
+ * @param {string} stripped
  * @param {'sourceCompatibility' | 'targetCompatibility'} label
  * @returns {{ index: number, expression: string }[]}
  */
@@ -831,8 +913,9 @@ export function collectCompatibilityWrites(stripped, label, masked) {
     writes.push(...collectJavaBeanSetterWrites(stripped, 'setTargetCompatibility', masked));
   }
 
-  writes.sort((left, right) => left.index - right.index);
-  return writes;
+  const scoped = filterCompileOptionsScopedWrites(stripped, masked, writes);
+  scoped.sort((left, right) => left.index - right.index);
+  return scoped;
 }
 
 /**
