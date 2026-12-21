@@ -382,6 +382,98 @@ android {
     assert.equal(validateGradleContent(content).ok, true);
   });
 
+  it('fails when JavaBean setters override Java 21 compat assignments', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    setSourceCompatibility(JavaVersion.VERSION_17)
+    setTargetCompatibility(JavaVersion.VERSION_17)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes setSourceCompatibility and setTargetCompatibility Java 21', () => {
+    const content = `
+android {
+  compileOptions {
+    setSourceCompatibility(JavaVersion.VERSION_21)
+    setTargetCompatibility(JavaVersion.VERSION_21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails setJvmTarget 17 after valid jvmTarget assignment', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+    setJvmTarget('17')
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes setJvmTarget 21 for Kotlin build', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    setJvmTarget('21')
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails jvmToolchain setLanguageVersion of 17', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain {
+    setLanguageVersion(JavaLanguageVersion.of(17))
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
   it('fails when jvmTarget method call overrides assignment to 21', () => {
     const content = `
 plugins {

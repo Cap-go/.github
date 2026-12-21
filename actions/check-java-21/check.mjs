@@ -62,6 +62,72 @@ function createPropertySetMarkerRe(propertyName) {
   return new RegExp(String.raw`\b${propertyName}\s*\.\s*set\s*\(`, 'g');
 }
 
+/**
+ * @param {string} after text immediately following a setter name
+ * @returns {string | null}
+ */
+function matchSetterWhitespaceArgument(after) {
+  const whitespace = after.match(/^[ \t]+/);
+  if (!whitespace) {
+    return null;
+  }
+
+  const rest = after.slice(whitespace[0].length).trimStart();
+  if (rest.startsWith('(') || rest.startsWith('.') || rest.startsWith('?.')) {
+    return null;
+  }
+  if (COMPARISON_OPERATOR_PREFIX_RE.test(rest)) {
+    return null;
+  }
+  if (/^</.test(rest) && !/^<=/.test(rest)) {
+    return null;
+  }
+  if (/^>/.test(rest) && !/^>=/.test(rest)) {
+    return null;
+  }
+
+  return whitespace[0];
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} setterName
+ * @param {string} [masked]
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function collectJavaBeanSetterWrites(stripped, setterName, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  const writes = [];
+
+  const parenMarker = new RegExp(String.raw`\b${setterName}\s*\(`, 'g');
+  for (const match of scan.matchAll(parenMarker)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    if (inner !== null) {
+      writes.push({ index: match.index, expression: normalizeExpression(inner) });
+    }
+  }
+
+  const nameMarker = new RegExp(String.raw`\b${setterName}\b`, 'g');
+  for (const match of scan.matchAll(nameMarker)) {
+    const after = stripped.slice(match.index + match[0].length);
+    if (/^[ \t]*\(/.test(after)) {
+      continue;
+    }
+
+    const separator = matchSetterWhitespaceArgument(after);
+    if (!separator) {
+      continue;
+    }
+
+    const rhsStart = match.index + match[0].length + separator.length;
+    const expression = normalizeExpression(extractAssignmentRhs(stripped, rhsStart));
+    writes.push({ index: match.index, expression });
+  }
+
+  return writes;
+}
+
 const TRAILING_CONTINUATION_RE =
   /(?:\?\?|\?:|\?\.|&&|\|\||->|\+\+|--|[+\-*/%?=:.])\s*$/;
 const LEADING_CONTINUATION_RE =
@@ -759,6 +825,11 @@ export function collectCompatibilityWrites(stripped, label, masked) {
   writes.push(...collectIdentifierAssignmentWrites(stripped, label, masked));
   writes.push(...collectPropertySetWrites(stripped, label, masked));
   writes.push(...collectPropertyMethodCallWrites(stripped, label, masked));
+  if (label === 'sourceCompatibility') {
+    writes.push(...collectJavaBeanSetterWrites(stripped, 'setSourceCompatibility', masked));
+  } else {
+    writes.push(...collectJavaBeanSetterWrites(stripped, 'setTargetCompatibility', masked));
+  }
 
   writes.sort((left, right) => left.index - right.index);
   return writes;
@@ -890,6 +961,7 @@ export function collectLanguageVersionWrites(blockBody, masked) {
   const writes = [
     ...collectIdentifierAssignmentWrites(blockBody, 'languageVersion', blockMasked),
     ...collectPropertySetWrites(blockBody, 'languageVersion', blockMasked),
+    ...collectJavaBeanSetterWrites(blockBody, 'setLanguageVersion', blockMasked),
   ];
 
   writes.sort((left, right) => left.index - right.index);
@@ -1038,6 +1110,7 @@ export function collectJvmTargetWrites(stripped, masked) {
   writes.push(...collectIdentifierAssignmentWrites(stripped, 'jvmTarget', masked));
   writes.push(...collectPropertySetWrites(stripped, 'jvmTarget', masked));
   writes.push(...collectPropertyMethodCallWrites(stripped, 'jvmTarget', masked));
+  writes.push(...collectJavaBeanSetterWrites(stripped, 'setJvmTarget', masked));
 
   writes.sort((left, right) => left.index - right.index);
   return writes;
