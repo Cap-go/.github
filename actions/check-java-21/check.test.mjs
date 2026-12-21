@@ -187,6 +187,41 @@ kotlin {
     assert.match(result.message, /jvmToolchain|Java 21/i);
   });
 
+  it('passes languageVersion.set with spaced JavaLanguageVersion.of( 21 )', () => {
+    const content = `${kotlinToolchainBase}
+kotlin {
+  jvmToolchain {
+    languageVersion.set(JavaLanguageVersion.of( 21 ))
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails when only an unused JvmTarget import is present', () => {
+    const content = `
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
   it('passes jvmToolchain block with languageVersion.set JavaLanguageVersion.of(21)', () => {
     const content = `${kotlinToolchainBase}
 kotlin {
@@ -439,7 +474,7 @@ kotlin {
     "jvmTarget = '21'",
     'jvmTarget = "21"',
     'jvmTarget.set(JvmTarget.JVM_21)',
-    'JvmTarget.JVM_21',
+    'jvmTarget = JvmTarget.JVM_21',
     'jvmToolchain(21)',
   ]) {
     it(`passes Kotlin with ${snippet}`, () => {

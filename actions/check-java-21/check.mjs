@@ -9,9 +9,9 @@ const JVM_TOOLCHAIN_CALL_MARKER_RE = /\bjvmToolchain\s*\(/g;
 const JVM_TOOLCHAIN_BLOCK_MARKER_RE = /\bjvmToolchain\s*\{/g;
 
 const JAVA_LANGUAGE_VERSION_EXACT_21_RE =
-  /^(?:org\.gradle\.jvm\.toolchain\.)?JavaLanguageVersion\.of\(21\)$/;
+  /^(?:org\.gradle\.jvm\.toolchain\.)?JavaLanguageVersion\.of\s*\(\s*21\s*\)$/;
 const JAVA_LANGUAGE_VERSION_EXACT_OTHER_RE =
-  /^(?:org\.gradle\.jvm\.toolchain\.)?JavaLanguageVersion\.of\((\d+)\)$/;
+  /^(?:org\.gradle\.jvm\.toolchain\.)?JavaLanguageVersion\.of\s*\(\s*(\d+)\s*\)$/;
 
 const KOTLIN_PLUGIN_RE =
   /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b|kotlin\s*\(\s*["']android["']\s*\)/i;
@@ -22,8 +22,6 @@ const KOTLIN_OPTIONS_RE = /\bkotlinOptions\b|\bcompilerOptions\b/;
 
 const ASSIGNMENT_SEPARATOR = '(?:[ \\t]*=\\s*|[ \\t]+)';
 const ASSIGNMENT_VALUE = '([^=\\s;{}][^\\r\\n;{}]*)';
-
-const JVM_TARGET_ENUM_21_RE = /\bJvmTarget\.JVM_21\b/;
 
 const JAVA_COMPAT_EXACT_21_RE = /^(?:org\.gradle\.api\.)?JavaVersion\.VERSION_21$/;
 const JAVA_COMPAT_EXACT_OTHER_RE = /^(?:org\.gradle\.api\.)?JavaVersion\.(VERSION_\d+)$/;
@@ -597,7 +595,7 @@ export function validateKotlinJvmTarget(stripped) {
     };
   }
 
-  if (hasValidJvmToolchain21(stripped) || JVM_TARGET_ENUM_21_RE.test(stripped)) {
+  if (hasValidJvmToolchain21(stripped)) {
     return { ok: true };
   }
 
