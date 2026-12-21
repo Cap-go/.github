@@ -2513,6 +2513,15 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
     );
     if (matchingNested.length > 0) {
       const innermost = matchingNested[matchingNested.length - 1];
+      const outerParam = insideConfigure.closureParam;
+      if (
+        receiver !== null &&
+        outerParam !== innermost.closureParam &&
+        (receiver === `${outerParam}.kotlinOptions` ||
+          receiver === `${outerParam}.compilerOptions`)
+      ) {
+        return true;
+      }
       if (!innermost.allowed) {
         return false;
       }
