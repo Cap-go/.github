@@ -589,4 +589,28 @@ android {
       },
     );
   });
+
+  it('rejects chained foreign receivers such as other.compilerOptions.jvmTarget and other.toolchain.languageVersion', () => {
+    withTempGradle(
+      'build.gradle.kts',
+      `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+other.compilerOptions.jvmTarget.set(JvmTarget.JVM_21)
+other.toolchain.languageVersion.set(JavaLanguageVersion.of(21))
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /Kotlin Android module missing jvmTarget/);
+      },
+    );
+  });
 });

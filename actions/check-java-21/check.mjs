@@ -124,7 +124,7 @@ function isLocalOrForeignReceiver(text, index, allowedReceivers) {
     return true;
   }
   if (prefix.endsWith('.')) {
-    const recvMatch = prefix.slice(0, -1).match(/([A-Za-z_][A-Za-z0-9_]*)$/);
+    const recvMatch = prefix.slice(0, -1).match(/([A-Za-z_][A-Za-z0-9_.]*)$/);
     if (!recvMatch || !allowedReceivers.has(recvMatch[1])) {
       return true;
     }
@@ -231,18 +231,18 @@ function extractBlockBodies(text, blockName) {
  */
 function collectCompileOptionValues(text, prop) {
   const values = [];
-  const allowed = new Set(['compileOptions', 'it', 'this']);
+  const allowed = new Set(['compileOptions', 'android.compileOptions', 'it', 'this']);
   for (const androidBody of extractBlockBodies(text, 'android')) {
     for (const compileBody of extractBlockBodies(androidBody, 'compileOptions')) {
       values.push(...collectPropertyValues(compileBody, prop, allowed));
     }
-    for (const m of androidBody.matchAll(new RegExp(`\\bcompileOptions\\s*\\.\\s*${prop}\\b[^\\n;{}]*`, 'g'))) {
+    for (const m of androidBody.matchAll(new RegExp(`(?<![A-Za-z0-9_$.])compileOptions\\s*\\.\\s*${prop}\\b[^\\n;{}]*`, 'g'))) {
       if (!isInsideStringLiteral(androidBody, m.index ?? 0)) {
         values.push(...collectPropertyValues(m[0], prop, allowed));
       }
     }
   }
-  for (const m of text.matchAll(new RegExp(`\\bandroid\\s*\\.\\s*compileOptions\\s*\\.\\s*${prop}\\b[^\\n;{}]*`, 'g'))) {
+  for (const m of text.matchAll(new RegExp(`(?<![A-Za-z0-9_$.])android\\s*\\.\\s*compileOptions\\s*\\.\\s*${prop}\\b[^\\n;{}]*`, 'g'))) {
     if (!isInsideStringLiteral(text, m.index ?? 0)) {
       values.push(...collectPropertyValues(m[0], prop, allowed));
     }
@@ -258,12 +258,21 @@ function collectCompileOptionValues(text, prop) {
  */
 function collectKotlinJvmTargets(text) {
   const values = [];
-  const allowed = new Set(['kotlinOptions', 'compilerOptions', 'it', 'this']);
+  const allowed = new Set([
+    'kotlinOptions',
+    'compilerOptions',
+    'android.kotlinOptions',
+    'kotlin.compilerOptions',
+    'it',
+    'this',
+  ]);
   for (const blockName of ['kotlinOptions', 'compilerOptions']) {
     for (const body of extractBlockBodies(text, blockName)) {
       values.push(...collectPropertyValues(body, 'jvmTarget', allowed));
     }
-    for (const m of text.matchAll(new RegExp(`\\b${blockName}\\s*\\.\\s*jvmTarget\\b[^\\n;{}]*`, 'g'))) {
+    for (const m of text.matchAll(
+      new RegExp(`(?<![A-Za-z0-9_$.])(?:(?:android|kotlin)\\s*\\.\\s*)?${blockName}\\s*\\.\\s*jvmTarget\\b[^\\n;{}]*`, 'g'),
+    )) {
       if (!isInsideStringLiteral(text, m.index ?? 0)) {
         values.push(...collectPropertyValues(m[0], 'jvmTarget', allowed));
       }
@@ -289,13 +298,13 @@ function collectToolchainValues(text) {
       values.push(raw);
     }
   }
-  const allowed = new Set(['toolchain', 'jvmToolchain', 'it', 'this']);
+  const allowed = new Set(['toolchain', 'java.toolchain', 'jvmToolchain', 'kotlin.jvmToolchain', 'it', 'this']);
   for (const blockName of ['toolchain', 'jvmToolchain']) {
     for (const body of extractBlockBodies(text, blockName)) {
       values.push(...collectPropertyValues(body, 'languageVersion', allowed));
     }
   }
-  for (const m of text.matchAll(/\btoolchain\s*\.\s*languageVersion\b[^\n;{}]*/g)) {
+  for (const m of text.matchAll(/(?<![A-Za-z0-9_$.])(?:java\s*\.\s*)?toolchain\s*\.\s*languageVersion\b[^\n;{}]*/g)) {
     if (!isInsideStringLiteral(text, m.index ?? 0)) {
       for (const v of collectPropertyValues(m[0], 'languageVersion', allowed)) {
         if (!values.includes(v)) {
