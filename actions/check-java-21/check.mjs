@@ -1419,7 +1419,7 @@ export function isAllowedAndroidConfigurationBlockStart(stripped, androidKeyword
  * @returns {{ start: number, end: number }[]}
  */
 
-function collectTypedExtensionBlockOpenBraces(stripped, scan, typeRegex) {
+function collectTypedExtensionBlockOpenBraces(stripped, scan, typeRegex, nameRegex = null) {
   /** @type {number[]} */
   const braces = [];
   const seen = new Set();
@@ -1429,7 +1429,10 @@ function collectTypedExtensionBlockOpenBraces(stripped, scan, typeRegex) {
       braces.push(idx);
     }
   };
-  for (const match of scan.matchAll(/\b(configure|getByType|findByType)\s*(<|\()/g)) {
+  const matchesTarget = (rawArgs, maskedArgs) =>
+    typeRegex.test(maskedArgs) || (nameRegex !== null && nameRegex.test(rawArgs.trim()));
+
+  for (const match of scan.matchAll(/\b(configure|getByType|findByType|getByName|findByName)\s*(<|\()/g)) {
     const receiver = explicitReceiverChainBefore(stripped, match.index);
     if (receiver !== 'extensions' && receiver !== 'project.extensions') {
       continue;
@@ -1461,8 +1464,9 @@ function collectTypedExtensionBlockOpenBraces(stripped, scan, typeRegex) {
       if (inner === null) {
         continue;
       }
+      const innerRaw = stripped.slice(delimIndex + 1, delimIndex + 1 + inner.length);
       const innerScan = scan.slice(delimIndex + 1, delimIndex + 1 + inner.length);
-      if (!typeRegex.test(innerScan)) {
+      if (!matchesTarget(innerRaw, innerScan)) {
         continue;
       }
       const argBrace = findTrailingClosureOpenBraceInArgList(stripped, delimIndex, inner.length, scan);
@@ -1484,14 +1488,49 @@ function collectTypedExtensionBlockOpenBraces(stripped, scan, typeRegex) {
       }
     }
   }
+
+  for (const match of scan.matchAll(/\b(configure|getByName|findByName)[ \t]+(?![(<])/g)) {
+    const receiver = explicitReceiverChainBefore(stripped, match.index);
+    if (receiver !== 'extensions' && receiver !== 'project.extensions') {
+      continue;
+    }
+    const argsStart = match.index + match[0].length;
+    if (argsStart >= scan.length || /[{;\r\n}]/.test(scan[argsStart])) {
+      continue;
+    }
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let lastNonWs = '';
+    for (let i = argsStart; i < scan.length; i++) {
+      const ch = scan[i];
+      if (ch === '(') { parenDepth++; lastNonWs = ch; continue; }
+      if (ch === ')') { if (parenDepth === 0) break; parenDepth--; lastNonWs = ch; continue; }
+      if (ch === '[') { bracketDepth++; lastNonWs = ch; continue; }
+      if (ch === ']') { if (bracketDepth === 0) break; bracketDepth--; lastNonWs = ch; continue; }
+      if (parenDepth === 0 && bracketDepth === 0) {
+        if (ch === ';' || ch === '}') break;
+        if (ch === '\n') { if (lastNonWs !== ',') break; continue; }
+        if (ch === '{') {
+          const rawHeader = stripped.slice(argsStart, i);
+          const scanHeader = scan.slice(argsStart, i);
+          if (matchesTarget(rawHeader, scanHeader) && /,$/.test(rawHeader.trimEnd())) {
+            addBrace(i);
+          }
+          break;
+        }
+      }
+      if (!/\s/.test(ch)) lastNonWs = ch;
+    }
+  }
+
   return braces;
 }
 
-function collectTypedExtensionBlockRanges(stripped, masked, typeRegex) {
+function collectTypedExtensionBlockRanges(stripped, masked, typeRegex, nameRegex = null) {
   const scan = masked ?? maskStringLiterals(stripped);
   /** @type {{ start: number, end: number, closureParam: string }[]} */
   const ranges = [];
-  for (const openBrace of collectTypedExtensionBlockOpenBraces(stripped, scan, typeRegex)) {
+  for (const openBrace of collectTypedExtensionBlockOpenBraces(stripped, scan, typeRegex, nameRegex)) {
     const body = extractBalancedBraceContent(stripped, openBrace, scan);
     if (body === null) {
       continue;
@@ -1523,7 +1562,7 @@ function collectJavaExtensionBlockOpenBraces(stripped, scan, extRanges) {
       openBraces.push(openBrace);
     }
   }
-  for (const openBrace of collectTypedExtensionBlockOpenBraces(stripped, scan, /\bJavaPluginExtension\b/)) {
+  for (const openBrace of collectTypedExtensionBlockOpenBraces(stripped, scan, /\bJavaPluginExtension\b/, /^(['"])java\1(?:\s*,|\s*$)/)) {
     if (extRanges.some((range) => openBrace >= range.start && openBrace < range.end)) {
       continue;
     }
@@ -1547,6 +1586,7 @@ export function collectAndroidBlockRanges(stripped, masked) {
       stripped,
       masked,
       /\b(?:LibraryExtension|ApplicationExtension|BaseExtension|CommonExtension)\b/,
+      /^(['"])android\1(?:\s*,|\s*$)/,
     ),
   ];
 }
@@ -2326,6 +2366,7 @@ function collectKotlinOptionsBlockRanges(stripped, masked) {
       stripped,
       masked,
       /\b(?:Kotlin(?:Android|Jvm)?ProjectExtension|KotlinBaseExtension)\b/,
+      /^(['"])kotlin\1(?:\s*,|\s*$)/,
     ),
   ];
   const enclosingParents = [...androidRanges, ...kotlinRanges];

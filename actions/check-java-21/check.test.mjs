@@ -4693,4 +4693,56 @@ extensions.configure<JavaPluginExtension> {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('collects Java toolchains configured through name-based extensions.configure("java") blocks', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-java-21-'));
+    try {
+      const groovyFile = path.join(dir, 'build.gradle');
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion = JavaLanguageVersion.of(21)
+  }
+}
+extensions.configure('java') { javaExt ->
+  javaExt.toolchain.languageVersion.set(JavaLanguageVersion.of(17))
+}
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+extensions.configure('java') { javaExt ->
+  javaExt.toolchain.languageVersion.set(JavaLanguageVersion.of(21))
+}
+`,
+      );
+      const valid = checkGradleFile(groovyFile);
+      assert.equal(valid.ok, true, JSON.stringify(valid));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
