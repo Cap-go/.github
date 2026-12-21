@@ -8,7 +8,10 @@ const ALLOWED_JAVA_COMPAT_VALUE = 'JavaVersion.VERSION_21';
 const JVM_TOOLCHAIN_RE = /\bjvmToolchain\s*\(\s*(\d+)\s*\)/g;
 
 const KOTLIN_PLUGIN_RE =
-  /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b|kotlin\s*\(\s*["']android["']\s*\)/;
+  /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b|kotlin\s*\(\s*["']android["']\s*\)/i;
+const KOTLIN_VERSION_CATALOG_ALIAS_RE =
+  /\balias\s*\([^)]*kotlin[^)]*android[^)]*\)/i;
+const KOTLIN_BLOCK_RE = /\bkotlin\s*\{/;
 const KOTLIN_OPTIONS_RE = /\bkotlinOptions\b|\bcompilerOptions\b/;
 
 const ASSIGNMENT_SEPARATOR = '(?:[ \\t]*=\\s*|[ \\t]+)';
@@ -155,7 +158,12 @@ export function stripComments(code) {
  * @returns {boolean}
  */
 export function usesKotlin(stripped) {
-  return KOTLIN_PLUGIN_RE.test(stripped) || KOTLIN_OPTIONS_RE.test(stripped);
+  return (
+    KOTLIN_PLUGIN_RE.test(stripped) ||
+    KOTLIN_VERSION_CATALOG_ALIAS_RE.test(stripped) ||
+    KOTLIN_BLOCK_RE.test(stripped) ||
+    KOTLIN_OPTIONS_RE.test(stripped)
+  );
 }
 
 /**

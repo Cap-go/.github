@@ -183,6 +183,35 @@ android {
     assert.equal(result.ok, false);
   });
 
+  const kotlinVersionCatalogBase = `
+plugins {
+  alias(libs.plugins.kotlin.android)
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+
+  it('fails version catalog kotlin alias without jvmTarget 21', () => {
+    const result = validateGradleContent(kotlinVersionCatalogBase);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
+  it('passes version catalog kotlin alias with jvmTarget 21', () => {
+    const content = `${kotlinVersionCatalogBase}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
   it('fails Kotlin plugin with jvmTarget 17', () => {
     const content = `
 plugins {
