@@ -2608,6 +2608,121 @@ tasks.named<KotlinJvmCompile>("compileReleaseKotlin").configure { task: KotlinJv
 `;
     const result = validateGradleContent(gradle, 'android/build.gradle.kts', { hasKotlinSources: true });
     assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
+  });
+
+  it('fails when Groovy safe-navigation compileOptions?.sourceCompatibility/targetCompatibility overrides to 17', () => {
+    const gradle = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+android.compileOptions?.sourceCompatibility = JavaVersion.VERSION_17
+android.compileOptions?.targetCompatibility = JavaVersion.VERSION_17
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle');
+    assert.equal(result.ok, false);
+    assert.match(result.message, /Every sourceCompatibility assignment must be JavaVersion\.VERSION_21/i);
+  });
+
+  it('fails when Groovy safe-navigation kotlinOptions?.jvmTarget overrides toolchain to 17', () => {
+    const gradle = `
+apply plugin: 'kotlin-android'
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+android?.kotlinOptions?.jvmTarget = '17'
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
+  });
+
+  it('ignores compatibility assignments inside Groovy triple-quoted string with escaped delimiter', () => {
+    const gradle = `
+def example = """escaped \\"""
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+"""
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle');
+    assert.equal(result.ok, false);
+  });
+
+  it('ignores compatibility assignments inside Groovy dollar-slashy string with $/$$ escape', () => {
+    const gradle = `
+def example = $/ $/$$
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+/$
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle');
+    assert.equal(result.ok, false);
+  });
+
+  it('rejects spoof safe-navigation receiver metadata?.sourceCompatibility inside compileOptions', () => {
+    const gradle = `
+android {
+  compileOptions {
+    metadata?.sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle');
+    assert.equal(result.ok, false);
+  });
+
+  it('does not treat generic options.jvmToolchain(21) as a Kotlin toolchain declaration', () => {
+    const gradle = `
+apply plugin: 'kotlin-android'
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+options.jvmToolchain(21)
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+  });
+
+  it('fails when KotlinCompile configure closure uses delegate.kotlinOptions.jvmTarget = 17', () => {
+    const gradle = `
+apply plugin: 'kotlin-android'
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).all {
+  delegate.kotlinOptions.jvmTarget = '17'
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
   });
 });
 

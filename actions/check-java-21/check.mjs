@@ -358,6 +358,10 @@ export function maskStringLiterals(stripped, options = {}) {
       const contentStart = i + 3;
       let j = contentStart;
       while (j < len) {
+        if (groovySlashyStrings && stripped[j] === '\\' && j + 1 < len) {
+          j += 2;
+          continue;
+        }
         if (stripped.slice(j, j + 3) === close) {
           for (let k = contentStart; k < j; k += 1) {
             if (out[k] !== '\n' && out[k] !== '\r') {
@@ -578,6 +582,10 @@ function endOfDollarSlashyString(code, dollarIndex) {
   }
   let j = dollarIndex + 2;
   while (j < code.length) {
+    if (code[j] === '$' && (code[j + 1] === '/' || code[j + 1] === '$')) {
+      j += 2;
+      continue;
+    }
     if (code[j] === '/' && code[j + 1] === '$') {
       return j + 2;
     }
@@ -1039,6 +1047,11 @@ export function stripComments(code, options = {}) {
       result += triple;
       i += 3;
       while (i < len) {
+        if (groovySlashyStrings && code[i] === '\\' && i + 1 < len) {
+          result += code.slice(i, i + 2);
+          i += 2;
+          continue;
+        }
         if (code.slice(i, i + 3) === close) {
           result += close;
           i += 3;
@@ -1356,8 +1369,8 @@ export function normalizeDottedReceiverPrefix(before) {
  */
 export function hasDottedReceiverBefore(stripped, index, receiverWithDot) {
   const before = normalizeDottedReceiverPrefix(stripped.slice(0, index));
-  const escaped = receiverWithDot.replace(/\./g, '\\.');
-  return new RegExp(String.raw`(?:^|[^\w.])(?:[\w]+\.)*${escaped}$`).test(before);
+  const escaped = receiverWithDot.replace(/\./g, '\\??\\.');
+  return new RegExp(String.raw`(?:^|[^\w.?])(?:[\w]+\??\.)*${escaped}$`).test(before);
 }
 
 /**
@@ -1367,11 +1380,11 @@ export function hasDottedReceiverBefore(stripped, index, receiverWithDot) {
  */
 export function explicitReceiverChainBefore(stripped, index) {
   const before = normalizeDottedReceiverPrefix(stripped.slice(0, index));
-  const match = before.match(/(?:^|[^\w.])([\w]+(?:\.[\w]+)*)\.$/);
+  const match = before.match(/(?:^|[^\w.?])([\w]+(?:\??\.[\w]+)*)\??\.$/);
   if (!match) {
     return null;
   }
-  return match[1];
+  return match[1].replace(/\?\./g, '.');
 }
 
 const JAVA_COMPAT_ALLOWED_RECEIVERS = new Set([
@@ -1420,7 +1433,6 @@ const JVM_TOOLCHAIN_DECLARATION_ALLOWED_RECEIVERS = new Set([
   'this',
   'it',
   'delegate',
-  'options',
   'project.kotlin',
   'project.java',
 ]);
@@ -2103,7 +2115,9 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
       receiver === `${param}.kotlinOptions` ||
       receiver === `${param}.compilerOptions` ||
       receiver === 'this.kotlinOptions' ||
-      receiver === 'this.compilerOptions'
+      receiver === 'this.compilerOptions' ||
+      receiver === 'delegate.kotlinOptions' ||
+      receiver === 'delegate.compilerOptions'
     ) {
       return true;
     }

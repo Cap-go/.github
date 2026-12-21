@@ -1,7 +1,8 @@
 name: Check Java 21
 description: >
   Fast static check of the Android Gradle build file (android/build.gradle or .kts):
-  validates declared Java 21 compileOptions and Kotlin JVM target or toolchain settings
+  validates declared Java 21 compileOptions, enforces that any explicit Java or Kotlin
+  toolchain declaration targets JDK 21, and validates Kotlin JVM target settings
   without running Gradle. Intended to run alongside Android Gradle CI jobs, not as a
   standalone runtime Gradle configuration evaluator.
 inputs:
