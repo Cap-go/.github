@@ -1959,13 +1959,16 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
   /** @type {{ start: number, end: number, closureParam: string, taskScopeKey: string, taskType: string | null }[]} */
   const ranges = [];
 
-  const pushRangeForOpenBrace = (matchIndex, openBraceIndex) => {
+  const pushRangeForOpenBrace = (matchIndex, openBraceIndex, requireKotlinOptions = false) => {
     const bodyStart = openBraceIndex + 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body === null) {
       return;
     }
     const bodyEnd = bodyStart + body.length;
+    if (requireKotlinOptions && !/\b(?:kotlinOptions|compilerOptions)\b/.test(scan.slice(bodyStart, bodyEnd))) {
+      return;
+    }
     const chainHeader = stripped.slice(matchIndex, openBraceIndex);
     const taskTypeMatch = chainHeader.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
     ranges.push({
@@ -1987,7 +1990,12 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
       continue;
     }
     const innerScan = scan.slice(openParenIndex + 1, openParenIndex + 1 + inner.length);
-    if (!/\bKotlin(?:Jvm)?Compile\b/.test(innerScan)) {
+    const hasExplicitKotlinType = /\bKotlin(?:Jvm)?Compile\b/.test(innerScan);
+    const isUntypedNamedTask =
+      !hasExplicitKotlinType &&
+      /^named\s*\($/.test(match[0]) &&
+      !/\b(?:JavaCompile|Test|Jar|Copy|Delete|Exec|DefaultTask)\b/.test(innerScan);
+    if (!hasExplicitKotlinType && !isUntypedNamedTask) {
       continue;
     }
     const argClosureOpenBrace = findTrailingClosureOpenBraceInArgList(
@@ -1997,12 +2005,12 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
       scan,
     );
     if (argClosureOpenBrace !== -1) {
-      pushRangeForOpenBrace(match.index, argClosureOpenBrace);
+      pushRangeForOpenBrace(match.index, argClosureOpenBrace, isUntypedNamedTask);
     }
     const afterParen = openParenIndex + inner.length + 2;
     const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, afterParen, scan, false);
     if (openBraceIndex !== -1) {
-      pushRangeForOpenBrace(match.index, openBraceIndex);
+      pushRangeForOpenBrace(match.index, openBraceIndex, isUntypedNamedTask);
     }
   }
 
