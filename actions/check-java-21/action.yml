@@ -13,8 +13,8 @@ inputs:
     default: android
   gradle-path:
     description: >
-      Optional path to build.gradle or build.gradle.kts. When provided, its parent
-      directory overrides android-dir.
+      Optional path to a specific build.gradle or build.gradle.kts file. When provided,
+      resolves the enclosing Gradle root and checks that project.
     required: false
     default: ''
 runs:
@@ -28,24 +28,44 @@ runs:
         INPUT_GRADLE_PATH: ${{ inputs.gradle-path }}
       run: |
         set -euo pipefail
+        WORKSPACE_ROOT="$(pwd)"
         INIT_SCRIPT="$(cd "$ACTION_PATH" && pwd)/check-java-21.init.gradle"
+        EXTRA_ARGS=()
         if [ -n "$INPUT_GRADLE_PATH" ]; then
-          ANDROID_DIR="$(dirname "$INPUT_GRADLE_PATH")"
+          if [ ! -f "$INPUT_GRADLE_PATH" ]; then
+            echo "Error: Gradle build file not found: $INPUT_GRADLE_PATH" >&2
+            exit 1
+          fi
+          TARGET_DIR="$(cd "$(dirname "$INPUT_GRADLE_PATH")" && pwd)"
+          TARGET_FILE="$TARGET_DIR/$(basename "$INPUT_GRADLE_PATH")"
+          EXTRA_ARGS+=("-PcapgoJava21TargetBuildFile=$TARGET_FILE")
+          SEARCH_DIR="$TARGET_DIR"
+          GRADLE_ROOT="$TARGET_DIR"
+          while true; do
+            if [ -f "$SEARCH_DIR/gradlew" ] || [ -f "$SEARCH_DIR/settings.gradle" ] || [ -f "$SEARCH_DIR/settings.gradle.kts" ]; then
+              GRADLE_ROOT="$SEARCH_DIR"
+              break
+            fi
+            if [ "$SEARCH_DIR" = "$WORKSPACE_ROOT" ] || [ "$SEARCH_DIR" = "/" ]; then
+              break
+            fi
+            SEARCH_DIR="$(dirname "$SEARCH_DIR")"
+          done
         else
-          ANDROID_DIR="${INPUT_ANDROID_DIR:-android}"
+          GRADLE_ROOT="${INPUT_ANDROID_DIR:-android}"
+          if [ ! -d "$GRADLE_ROOT" ]; then
+            echo "Error: Android Gradle directory not found: $GRADLE_ROOT" >&2
+            exit 1
+          fi
         fi
-        if [ ! -d "$ANDROID_DIR" ]; then
-          echo "Error: Android Gradle directory not found: $ANDROID_DIR" >&2
-          exit 1
-        fi
-        cd "$ANDROID_DIR"
+        cd "$GRADLE_ROOT"
         if [ -x "./gradlew" ]; then
-          ./gradlew --no-daemon --init-script "$INIT_SCRIPT" :capgoCheckJava21
+          ./gradlew --no-daemon --init-script "$INIT_SCRIPT" "${EXTRA_ARGS[@]}" :capgoCheckJava21
         elif [ -f "./gradlew" ]; then
-          bash ./gradlew --no-daemon --init-script "$INIT_SCRIPT" :capgoCheckJava21
+          bash ./gradlew --no-daemon --init-script "$INIT_SCRIPT" "${EXTRA_ARGS[@]}" :capgoCheckJava21
         elif command -v gradle >/dev/null 2>&1; then
-          gradle --no-daemon --init-script "$INIT_SCRIPT" :capgoCheckJava21
+          gradle --no-daemon --init-script "$INIT_SCRIPT" "${EXTRA_ARGS[@]}" :capgoCheckJava21
         else
-          echo "Error: neither $ANDROID_DIR/gradlew nor gradle found on PATH" >&2
+          echo "Error: neither $GRADLE_ROOT/gradlew nor gradle found on PATH" >&2
           exit 1
         fi
