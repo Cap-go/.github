@@ -1861,6 +1861,67 @@ function buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd) {
   return `task:block:${bodyStart}:${bodyEnd}`;
 }
 
+/**
+ * Find a trailing configuration closure passed as the last argument inside a
+ * task-selection call's parentheses, e.g.
+ * `tasks.withType(KotlinCompile, { task -> ... })`,
+ * `tasks.named('compileReleaseKotlin', KotlinCompile, { ... })`, or
+ * `tasks.withType<KotlinCompile>({ ... })`.
+ * @param {string} stripped
+ * @param {number} openParenIndex
+ * @param {number} innerLength
+ * @param {string} scan
+ * @returns {number}
+ */
+function findTrailingClosureOpenBraceInArgList(stripped, openParenIndex, innerLength, scan) {
+  const argsStart = openParenIndex + 1;
+  const argsEnd = argsStart + innerLength;
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  let lastArgStart = argsStart;
+  for (let i = argsStart; i < argsEnd; i++) {
+    const ch = scan[i];
+    if (ch === '(') parenDepth++;
+    else if (ch === ')') parenDepth--;
+    else if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth--;
+    else if (ch === '[') bracketDepth++;
+    else if (ch === ']') bracketDepth--;
+    else if (ch === ',' && parenDepth === 0 && braceDepth === 0 && bracketDepth === 0) {
+      lastArgStart = i + 1;
+    }
+  }
+  const argPos = skipAllWhitespace(stripped, lastArgStart);
+  if (argPos >= argsEnd) {
+    return -1;
+  }
+  let braceIndex = -1;
+  if (stripped[argPos] === '{') {
+    braceIndex = argPos;
+  } else {
+    const tail = stripped.slice(argPos, argsEnd);
+    const actionMatch = tail.match(
+      /^(?:org\.gradle\.api\.)?Action(?:\s*<[^>]*>)?(?:\s*\(\s*\)|\s*\()?\s*\{/,
+    );
+    if (actionMatch) {
+      braceIndex = argPos + actionMatch[0].length - 1;
+    }
+  }
+  if (braceIndex === -1) {
+    return -1;
+  }
+  const body = extractBalancedBraceContent(stripped, braceIndex, scan);
+  if (body === null) {
+    return -1;
+  }
+  let afterBody = skipAllWhitespace(stripped, braceIndex + body.length + 2);
+  if (afterBody < argsEnd && stripped[afterBody] === ')') {
+    afterBody = skipAllWhitespace(stripped, afterBody + 1);
+  }
+  return afterBody === argsEnd ? braceIndex : -1;
+}
+
 export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
   const taskContainerRanges = collectFilteredBlockBodyRanges(
@@ -1869,8 +1930,26 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     /\btasks(?:\s*\(\s*\)|\s*\()?\s*\{/g,
     isAllowedTasksConfigurationBlockStart,
   );
-  /** @type {{ start: number, end: number, closureParam: string, taskScopeKey: string }[]} */
+  /** @type {{ start: number, end: number, closureParam: string, taskScopeKey: string, taskType: string | null }[]} */
   const ranges = [];
+
+  const pushRangeForOpenBrace = (matchIndex, openBraceIndex) => {
+    const bodyStart = openBraceIndex + 1;
+    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
+    if (body === null) {
+      return;
+    }
+    const bodyEnd = bodyStart + body.length;
+    const chainHeader = stripped.slice(matchIndex, openBraceIndex);
+    const taskTypeMatch = chainHeader.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
+    ranges.push({
+      start: bodyStart,
+      end: bodyEnd,
+      closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
+      taskScopeKey: buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd),
+      taskType: taskTypeMatch ? taskTypeMatch[1] : null,
+    });
+  };
 
   for (const match of scan.matchAll(/\b(?:withType|named|register|create)\s*\(/g)) {
     if (!isAllowedTaskSelectionReceiver(stripped, match.index, taskContainerRanges)) {
@@ -1885,24 +1964,19 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (!/\bKotlin(?:Jvm)?Compile\b/.test(innerScan)) {
       continue;
     }
+    const argClosureOpenBrace = findTrailingClosureOpenBraceInArgList(
+      stripped,
+      openParenIndex,
+      inner.length,
+      scan,
+    );
+    if (argClosureOpenBrace !== -1) {
+      pushRangeForOpenBrace(match.index, argClosureOpenBrace);
+    }
     const afterParen = openParenIndex + inner.length + 2;
     const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, afterParen, scan, false);
-    if (openBraceIndex === -1) {
-      continue;
-    }
-    const bodyStart = openBraceIndex + 1;
-    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
-    if (body !== null) {
-      const bodyEnd = bodyStart + body.length;
-      const chainHeader = stripped.slice(match.index, openBraceIndex);
-      const taskTypeMatch = chainHeader.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
-      ranges.push({
-        start: bodyStart,
-        end: bodyEnd,
-        closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
-        taskScopeKey: buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd),
-        taskType: taskTypeMatch ? taskTypeMatch[1] : null,
-      });
+    if (openBraceIndex !== -1) {
+      pushRangeForOpenBrace(match.index, openBraceIndex);
     }
   }
 
@@ -1918,23 +1992,24 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (!/\bKotlin(?:Jvm)?Compile\b/.test(typeArg)) {
       continue;
     }
-    const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, closeAngle + 1, scan, true);
-    if (openBraceIndex === -1) {
-      continue;
+    const afterAngle = skipHorizontalWhitespace(stripped, closeAngle + 1);
+    if (stripped[afterAngle] === '(') {
+      const callArgs = extractBalancedParenContent(stripped, afterAngle, scan);
+      if (callArgs !== null) {
+        const argClosureOpenBrace = findTrailingClosureOpenBraceInArgList(
+          stripped,
+          afterAngle,
+          callArgs.length,
+          scan,
+        );
+        if (argClosureOpenBrace !== -1) {
+          pushRangeForOpenBrace(match.index, argClosureOpenBrace);
+        }
+      }
     }
-    const bodyStart = openBraceIndex + 1;
-    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
-    if (body !== null) {
-      const bodyEnd = bodyStart + body.length;
-      const chainHeader = stripped.slice(match.index, openBraceIndex);
-      const taskTypeMatch = chainHeader.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
-      ranges.push({
-        start: bodyStart,
-        end: bodyEnd,
-        closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
-        taskScopeKey: buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd),
-        taskType: taskTypeMatch ? taskTypeMatch[1] : null,
-      });
+    const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, closeAngle + 1, scan, true);
+    if (openBraceIndex !== -1) {
+      pushRangeForOpenBrace(match.index, openBraceIndex);
     }
   }
 

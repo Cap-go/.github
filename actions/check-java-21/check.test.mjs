@@ -3899,4 +3899,104 @@ kotlin {
     assert.equal(checkGradleFile(ktsFile).ok, false);
     fs.rmSync(dir, { recursive: true });
   });
+
+  it('collects Groovy and Kotlin DSL configuration closures passed inside task-selector arguments', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-arg-closure-'));
+    try {
+      const groovyFile = path.join(dir, 'build.gradle');
+      const ktsFile = path.join(dir, 'build.gradle.kts');
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile, { task ->
+  task.kotlinOptions.jvmTarget = '17'
+})
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.named('compileReleaseKotlin', org.jetbrains.kotlin.gradle.tasks.KotlinCompile, { task ->
+  task.kotlinOptions.jvmTarget = '17'
+})
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        ktsFile,
+        `
+plugins {
+  id("com.android.library")
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>({
+  compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+})
+`,
+      );
+      assert.equal(checkGradleFile(ktsFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile, { task ->
+  task.kotlinOptions.jvmTarget = '21'
+})
+`,
+      );
+      const valid = checkGradleFile(groovyFile);
+      assert.equal(valid.ok, true, JSON.stringify(valid.errors));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
