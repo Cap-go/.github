@@ -5,7 +5,13 @@ import { fileURLToPath } from 'node:url';
 
 const ALLOWED_JAVA_COMPAT_VALUE = 'JavaVersion.VERSION_21';
 
-const JVM_TOOLCHAIN_RE = /\bjvmToolchain\s*\(\s*(\d+)\s*\)/g;
+const JVM_TOOLCHAIN_CALL_MARKER_RE = /\bjvmToolchain\s*\(/g;
+const JVM_TOOLCHAIN_BLOCK_MARKER_RE = /\bjvmToolchain\s*\{/g;
+
+const JAVA_LANGUAGE_VERSION_EXACT_21_RE =
+  /^(?:org\.gradle\.jvm\.toolchain\.)?JavaLanguageVersion\.of\(21\)$/;
+const JAVA_LANGUAGE_VERSION_EXACT_OTHER_RE =
+  /^(?:org\.gradle\.jvm\.toolchain\.)?JavaLanguageVersion\.of\((\d+)\)$/;
 
 const KOTLIN_PLUGIN_RE =
   /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b|kotlin\s*\(\s*["']android["']\s*\)/i;
@@ -77,6 +83,51 @@ export function extractBalancedParenContent(stripped, openParenIndex) {
     if (ch === '(') {
       depth += 1;
     } else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        return stripped.slice(start, i);
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} openBraceIndex
+ * @returns {string | null}
+ */
+export function extractBalancedBraceContent(stripped, openBraceIndex) {
+  if (stripped[openBraceIndex] !== '{') {
+    return null;
+  }
+
+  let depth = 0;
+  const start = openBraceIndex + 1;
+
+  for (let i = openBraceIndex; i < stripped.length; i += 1) {
+    const ch = stripped[i];
+
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < stripped.length) {
+        if (stripped[i] === '\\' && i + 1 < stripped.length) {
+          i += 2;
+          continue;
+        }
+        if (stripped[i] === quote) {
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
       depth -= 1;
       if (depth === 0) {
         return stripped.slice(start, i);
@@ -331,11 +382,129 @@ export function validateJavaVersionAssignments(stripped, label) {
 }
 
 /**
+ * @param {string} callBody
+ * @returns {{ ok: true, version: '21' } | { ok: false, reason: string, version?: string }}
+ */
+export function validateJvmToolchainCallArgument(callBody) {
+  const expr = normalizeExpression(callBody);
+  if (/^21$/.test(expr)) {
+    return { ok: true, version: '21' };
+  }
+  if (/^\d+$/.test(expr)) {
+    return { ok: false, reason: 'other_version', version: expr };
+  }
+  return { ok: false, reason: 'unverified' };
+}
+
+/**
+ * @param {string} expression
+ * @returns {{ ok: true, version: '21' } | { ok: false, reason: string, version?: string }}
+ */
+export function validateJavaLanguageVersionExpression(expression) {
+  const expr = normalizeExpression(expression);
+  if (JAVA_LANGUAGE_VERSION_EXACT_21_RE.test(expr)) {
+    return { ok: true, version: '21' };
+  }
+  const other = expr.match(JAVA_LANGUAGE_VERSION_EXACT_OTHER_RE);
+  if (other) {
+    return { ok: false, reason: 'other_version', version: other[1] };
+  }
+  return { ok: false, reason: 'unverified' };
+}
+
+/**
+ * @param {string} blockBody
+ * @returns {{ ok: true, version: '21' } | { ok: false, reason: string, version?: string }}
+ */
+export function validateJvmToolchainBlockBody(blockBody) {
+  const languageVersions = [];
+  for (const match of blockBody.matchAll(createIdentifierAssignmentRe('languageVersion'))) {
+    languageVersions.push(normalizeExpression(match[1]));
+  }
+  for (const inner of collectPropertySetArguments(blockBody, 'languageVersion')) {
+    languageVersions.push(normalizeExpression(inner));
+  }
+
+  if (languageVersions.length === 0) {
+    return { ok: false, reason: 'missing_language_version' };
+  }
+
+  return validateJavaLanguageVersionExpression(languageVersions.at(-1));
+}
+
+/**
+ * @param {string} stripped
+ * @returns {{ index: number, kind: 'call' | 'block', body: string }[]}
+ */
+export function collectJvmToolchainDeclarations(stripped) {
+  /** @type {{ index: number, kind: 'call' | 'block', body: string }[]} */
+  const declarations = [];
+
+  for (const match of stripped.matchAll(JVM_TOOLCHAIN_CALL_MARKER_RE)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const body = extractBalancedParenContent(stripped, openParenIndex);
+    if (body !== null) {
+      declarations.push({ index: match.index, kind: 'call', body });
+    }
+  }
+
+  for (const match of stripped.matchAll(JVM_TOOLCHAIN_BLOCK_MARKER_RE)) {
+    const openBraceIndex = match.index + match[0].length - 1;
+    const body = extractBalancedBraceContent(stripped, openBraceIndex);
+    if (body !== null) {
+      declarations.push({ index: match.index, kind: 'block', body });
+    }
+  }
+
+  declarations.sort((left, right) => left.index - right.index);
+  return declarations;
+}
+
+/**
+ * @param {{ kind: 'call' | 'block', body: string }} declaration
+ * @returns {{ ok: true, version: '21' } | { ok: false, reason: string, version?: string }}
+ */
+export function evaluateJvmToolchainDeclaration(declaration) {
+  if (declaration.kind === 'call') {
+    return validateJvmToolchainCallArgument(declaration.body);
+  }
+  return validateJvmToolchainBlockBody(declaration.body);
+}
+
+/**
+ * @param {string} stripped
+ * @returns {{ index: number, kind: 'call' | 'block', body: string, result: ReturnType<typeof evaluateJvmToolchainDeclaration> }[]}
+ */
+export function collectJvmToolchainEvaluations(stripped) {
+  return collectJvmToolchainDeclarations(stripped).map((declaration) => ({
+    ...declaration,
+    result: evaluateJvmToolchainDeclaration(declaration),
+  }));
+}
+
+/**
  * @param {string} stripped
  * @returns {string[]}
  */
 export function collectJvmToolchainVersions(stripped) {
-  return [...stripped.matchAll(JVM_TOOLCHAIN_RE)].map((match) => match[1]);
+  return collectJvmToolchainEvaluations(stripped)
+    .filter((entry) => entry.result.ok)
+    .map((entry) => entry.result.version);
+}
+
+/**
+ * @param {string} stripped
+ * @returns {boolean}
+ */
+export function hasValidJvmToolchain21(stripped) {
+  const evaluations = collectJvmToolchainEvaluations(stripped);
+  if (evaluations.length === 0) {
+    return false;
+  }
+  if (evaluations.some((entry) => !entry.result.ok)) {
+    return false;
+  }
+  return evaluations.at(-1)?.result.ok === true && evaluations.at(-1)?.result.version === '21';
 }
 
 /**
@@ -343,15 +512,25 @@ export function collectJvmToolchainVersions(stripped) {
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
 export function validateJvmToolchainCalls(stripped) {
-  const versions = collectJvmToolchainVersions(stripped);
-  if (versions.length === 0) {
+  const evaluations = collectJvmToolchainEvaluations(stripped);
+  if (evaluations.length === 0) {
     return { ok: true };
   }
 
-  if (versions.some((version) => version !== '21')) {
+  const failed = evaluations.find((entry) => !entry.result.ok);
+  if (failed) {
+    const message =
+      failed.result.reason === 'unverified' || failed.result.reason === 'missing_language_version'
+        ? 'Every jvmToolchain declaration must target Java 21 with an exact literal (jvmToolchain(21) or JavaLanguageVersion.of(21)).'
+        : 'Every jvmToolchain declaration must use Java 21; found a conflicting override.';
+    return { ok: false, message };
+  }
+
+  const last = evaluations.at(-1);
+  if (!last?.result.ok || last.result.version !== '21') {
     return {
       ok: false,
-      message: 'Every jvmToolchain() call must use 21 (e.g. jvmToolchain(21)).',
+      message: 'The last jvmToolchain declaration must target Java 21.',
     };
   }
 
@@ -392,8 +571,7 @@ export function validateKotlinJvmTarget(stripped) {
     };
   }
 
-  const toolchainVersions = collectJvmToolchainVersions(stripped);
-  if (toolchainVersions.includes('21') || JVM_TARGET_ENUM_21_RE.test(stripped)) {
+  if (hasValidJvmToolchain21(stripped) || JVM_TARGET_ENUM_21_RE.test(stripped)) {
     return { ok: true };
   }
 

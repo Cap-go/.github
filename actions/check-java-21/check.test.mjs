@@ -148,6 +148,58 @@ android {
     assert.match(result.message, /sourceCompatibility/);
   });
 
+  const kotlinToolchainBase = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+
+  it('fails when jvmToolchain(21) is overridden by block JavaLanguageVersion 17', () => {
+    const content = `${kotlinToolchainBase}
+kotlin {
+  jvmToolchain(21)
+  jvmToolchain {
+    languageVersion = JavaLanguageVersion.of(17)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+    assert.match(validateGradleContent(content).message, /jvmToolchain/);
+  });
+
+  it('passes jvmToolchain block with languageVersion.set JavaLanguageVersion.of(21)', () => {
+    const content = `${kotlinToolchainBase}
+kotlin {
+  jvmToolchain {
+    languageVersion.set(JavaLanguageVersion.of(21))
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails on non-literal jvmToolchain argument', () => {
+    const content = `${kotlinToolchainBase}
+kotlin {
+  jvmToolchain(javaVersion)
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmToolchain/);
+  });
+
   it('fails on jvmToolchain(17) for Kotlin projects', () => {
     const content = `
 plugins {
