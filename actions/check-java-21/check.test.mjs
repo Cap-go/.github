@@ -613,4 +613,87 @@ other.toolchain.languageVersion.set(JavaLanguageVersion.of(21))
       },
     );
   });
+
+  it('rejects multiline Kotlin DSL toolchain assignment starting RHS on next line', () => {
+    withTempGradle(
+      'build.gradle.kts',
+      `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion =
+      JavaLanguageVersion.of(17)
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /Invalid toolchain/);
+      },
+    );
+  });
+
+  it('ignores braces inside string literals when balancing block bodies', () => {
+    withTempGradle(
+      'build.gradle',
+      `
+android {
+  defaultConfig {
+    resValue "string", "tpl", "{unbalanced}"
+    resValue "string", "close", "}"
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, true, res.errors.join('\n'));
+      },
+    );
+  });
+
+  it('ignores dollar-prefixed Groovy identifiers and non-plugin kotlin-android strings', () => {
+    withTempGradle(
+      'build.gradle',
+      `
+def doc = 'kotlin-android'
+android {
+  compileOptions {
+    $sourceCompatibility = JavaVersion.VERSION_17
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, true, res.errors.join('\n'));
+      },
+    );
+  });
+
+  it('rejects dot-continued qualified compileOptions assignment', () => {
+    withTempGradle(
+      'build.gradle.kts',
+      `
+android.compileOptions.sourceCompatibility = JavaVersion.VERSION_21
+  .let { JavaVersion.VERSION_17 }
+android.compileOptions.targetCompatibility = JavaVersion.VERSION_21
+`,
+      (file) => {
+        const res = checkGradleFile(file);
+        assert.equal(res.ok, false);
+        assert.match(res.errors.join('\n'), /Invalid sourceCompatibility/);
+      },
+    );
+  });
 });
