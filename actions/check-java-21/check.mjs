@@ -450,6 +450,10 @@ export function isLikelySlashyStringStart(code, index) {
     return false;
   }
 
+  if (/\b(?:return|in|case|assert)\s*$/i.test(prefix)) {
+    return true;
+  }
+
   if (/[\w$]$/.test(prefix)) {
     return false;
   }
@@ -469,7 +473,7 @@ export function isLikelySlashyStringStart(code, index) {
     '||',
     '->',
     '?:',
-    '?.' ,
+    '?.',
     '<=',
     '>=',
     '==',
@@ -480,10 +484,6 @@ export function isLikelySlashyStringStart(code, index) {
   }
 
   if ('=([{,:;?~+-*%&|^!<>'.includes(last)) {
-    return true;
-  }
-
-  if (/\b(?:return|in|case|assert)\s*$/i.test(prefix)) {
     return true;
   }
 

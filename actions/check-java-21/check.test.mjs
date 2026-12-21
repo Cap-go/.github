@@ -186,7 +186,10 @@ android {
   }
 }
 def check() {
-  return /compileOptions { sourceCompatibility JavaVersion.VERSION_21 }/
+  return /compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }/
 }
 `;
     assert.equal(validateGradleContent(content).ok, false);
