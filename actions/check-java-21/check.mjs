@@ -2908,6 +2908,13 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
     ) {
       return true;
     }
+    if (
+      receiver !== 'kotlinOptions' &&
+      receiver !== 'compilerOptions' &&
+      isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS)
+    ) {
+      return true;
+    }
     if (receiver === 'kotlinOptions') {
       return !isKotlinJvmTargetImplicitReceiverShadowed(
         masked,
@@ -3406,6 +3413,20 @@ export function collectJvmTargetWrites(stripped, masked) {
       return null;
     };
 
+    if (normReceiver === 'kotlinTask.compilerOptions' || normReceiver === 'kotlinTask.kotlinOptions') {
+      const directHeader = blockHeaderBefore(write.index);
+      const directNamedTask = extractNamedTaskFromText(directHeader);
+      if (directNamedTask) {
+        return { key: `task:named:${directNamedTask.taskName}`, taskType: directNamedTask.taskType };
+      }
+    }
+    if (normReceiver === 'android.kotlinOptions') {
+      return { key: 'ext:android.kotlinOptions', taskType: null };
+    }
+    if (normReceiver === 'kotlin.compilerOptions') {
+      return { key: 'ext:kotlin.compilerOptions', taskType: null };
+    }
+
     for (const range of enclosing) {
       if (range.taskScopeKey) {
         return { key: range.taskScopeKey, taskType: range.taskType ?? null };
@@ -3424,14 +3445,6 @@ export function collectJvmTargetWrites(stripped, masked) {
       }
       if (/\btasks\s*\??\.\s*(?:withType|matching|configureEach|all)\b/.test(header)) {
         return { key: `task:block:${range.start}:${range.end}`, taskType: headerTaskType };
-      }
-    }
-
-    if (normReceiver === 'kotlinTask.compilerOptions' || normReceiver === 'kotlinTask.kotlinOptions') {
-      const directHeader = blockHeaderBefore(write.index);
-      const directNamedTask = extractNamedTaskFromText(directHeader);
-      if (directNamedTask) {
-        return { key: `task:named:${directNamedTask.taskName}`, taskType: directNamedTask.taskType };
       }
     }
 
