@@ -87,7 +87,14 @@ function createPropertySetMarkerRe(propertyName) {
   return new RegExp(String.raw`\b${propertyName}\s*\.\s*set\s*\(`, 'g');
 }
 
-const PROPERTY_PROVIDER_WRITE_METHODS = ['set', 'value', 'convention'];
+const PROPERTY_PROVIDER_WRITE_METHODS = ['set', 'value'];
+
+const KOTLIN_COMPILE_TASK_CLOSURE_JVM_TARGET_RECEIVERS = new Set([
+  'task.kotlinOptions',
+  'task.compilerOptions',
+  'it.kotlinOptions',
+  'it.compilerOptions',
+]);
 
 /**
  * @param {string} after text immediately following a setter name
@@ -923,7 +930,7 @@ export function collectPropertySetWrites(stripped, propertyName, masked) {
 }
 
 /**
- * Gradle Property writes via .set(...), .value(...), or .convention(...).
+ * Gradle Property writes via .set(...) or .value(...) (not .convention, a fallback default).
  * @param {string} stripped
  * @param {string} propertyName
  * @param {string} [masked]
@@ -1438,6 +1445,25 @@ export function collectExcludedKotlinSpoofBlockRanges(stripped, masked) {
 
 /**
  * @param {string} stripped
+ * @param {number} afterTypeTokenIndex index after KotlinCompile type paren or generic close
+ * @returns {number}
+ */
+function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex) {
+  let pos = skipHorizontalWhitespace(stripped, afterTypeTokenIndex);
+  if (stripped[pos] === '{') {
+    return pos;
+  }
+  if (stripped[pos] === '.') {
+    const methodMatch = stripped.slice(pos).match(/^\.(?:configureEach|configure)\s*\{/);
+    if (methodMatch) {
+      return pos + methodMatch[0].length - 1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * @param {string} stripped
  * @param {string} masked
  * @returns {{ start: number, end: number }[]}
  */
@@ -1452,14 +1478,14 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (inner === null || !/KotlinCompile/.test(inner)) {
       continue;
     }
-    let afterParen = openParenIndex + inner.length + 1;
-    afterParen = skipHorizontalWhitespace(stripped, afterParen);
-    if (stripped[afterParen] !== '{') {
+    const afterParen = openParenIndex + inner.length + 2;
+    const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, afterParen);
+    if (openBraceIndex === -1) {
       continue;
     }
-    const body = extractBalancedBraceContent(stripped, afterParen, scan);
+    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
-      ranges.push({ start: afterParen + 1, end: afterParen + 1 + body.length });
+      ranges.push({ start: openBraceIndex + 1, end: openBraceIndex + 1 + body.length });
     }
   }
 
@@ -1472,13 +1498,13 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (!/KotlinCompile/.test(typeArg)) {
       continue;
     }
-    let afterType = skipHorizontalWhitespace(stripped, closeAngle + 1);
-    if (stripped[afterType] !== '{') {
+    const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, closeAngle + 1);
+    if (openBraceIndex === -1) {
       continue;
     }
-    const body = extractBalancedBraceContent(stripped, afterType, scan);
+    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
-      ranges.push({ start: afterType + 1, end: afterType + 1 + body.length });
+      ranges.push({ start: openBraceIndex + 1, end: openBraceIndex + 1 + body.length });
     }
   }
 
@@ -1776,13 +1802,33 @@ export function isJvmToolchainInKotlinScope(stripped, masked, index) {
  * @param {{ index: number, expression: string }[]} writes
  * @returns {{ index: number, expression: string }[]}
  */
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @param {number} writeIndex
+ * @param {string | null} receiver
+ * @returns {boolean}
+ */
+export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, writeIndex, receiver) {
+  if (receiver === null) {
+    return true;
+  }
+  if (isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS)) {
+    return true;
+  }
+  if (KOTLIN_COMPILE_TASK_CLOSURE_JVM_TARGET_RECEIVERS.has(receiver)) {
+    return indexInsideRanges(writeIndex, collectKotlinCompileTaskConfigureRanges(stripped, masked));
+  }
+  return false;
+}
+
 export function filterKotlinJvmTargetScopedWrites(stripped, masked, writes) {
   return writes.filter((write) => {
     if (!isWriteInKotlinJvmTargetScope(stripped, masked, write.index)) {
       return false;
     }
     const receiver = explicitReceiverChainBefore(stripped, write.index);
-    return isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS);
+    return isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write.index, receiver);
   });
 }
 

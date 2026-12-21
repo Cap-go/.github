@@ -1831,6 +1831,61 @@ wrong.java.toolchain.languageVersion = JavaLanguageVersion.of(21)
     assert.match(result.message, /jvmTarget|Kotlin/i);
   });
 
+  it('ignores jvmTarget.convention when jvmTarget.set targets JVM_21', () => {
+    const content = `
+plugins {
+  id("org.jetbrains.kotlin.android")
+}
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content, { kotlinDsl: true }).ok, true);
+  });
+
+  it('fails KotlinCompile closure task.kotlinOptions.jvmTarget 17', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach { task ->
+  task.kotlinOptions.jvmTarget = '17'
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|JVM 21|Kotlin/i);
+  });
+
+  it('passes KotlinCompile closure it.kotlinOptions.jvmTarget 21', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  it.kotlinOptions.jvmTarget = '21'
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
   it('fails Kotlin when compilerOptions uses jvmTarget.value with JVM_17', () => {
     const content = `
 plugins {
