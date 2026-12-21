@@ -80,21 +80,32 @@ export function matchAssignmentSeparator(after) {
 }
 
 /**
+ * @param {string} text
+ * @returns {string}
+ */
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * @param {string} identifier
+ * @returns {string}
+ */
+function createIdentifierBoundaryPattern(identifier) {
+  return String.raw`(?<![\w$])${escapeRegExp(identifier)}(?![\w$])`;
+}
+
+/**
  * @param {string} propertyName
  * @returns {RegExp}
  */
 function createPropertySetMarkerRe(propertyName) {
-  return new RegExp(String.raw`\b${propertyName}\s*\.\s*set\s*\(`, 'g');
+  return new RegExp(String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\.\s*set\s*\(`, 'g');
 }
 
 const PROPERTY_PROVIDER_WRITE_METHODS = ['set', 'value'];
 
-const KOTLIN_COMPILE_TASK_CLOSURE_JVM_TARGET_RECEIVERS = new Set([
-  'task.kotlinOptions',
-  'task.compilerOptions',
-  'it.kotlinOptions',
-  'it.compilerOptions',
-]);
+const PROJECT_QUALIFIED_CONFIGURATION_RECEIVER = 'project';
 
 /**
  * @param {string} after text immediately following a setter name
@@ -141,7 +152,10 @@ export function collectJavaBeanSetterWrites(stripped, setterName, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
   const writes = [];
 
-  const parenMarker = new RegExp(String.raw`\b${setterName}\s*\(`, 'g');
+  const parenMarker = new RegExp(
+    String.raw`${createIdentifierBoundaryPattern(setterName)}\s*\(`,
+    'g',
+  );
   for (const match of scan.matchAll(parenMarker)) {
     const openParenIndex = match.index + match[0].length - 1;
     const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
@@ -150,7 +164,7 @@ export function collectJavaBeanSetterWrites(stripped, setterName, masked) {
     }
   }
 
-  const nameMarker = new RegExp(String.raw`\b${setterName}\b`, 'g');
+  const nameMarker = new RegExp(String.raw`${createIdentifierBoundaryPattern(setterName)}`, 'g');
   for (const match of scan.matchAll(nameMarker)) {
     const after = stripped.slice(match.index + match[0].length);
     if (/^[ \t]*\(/.test(after)) {
@@ -806,7 +820,7 @@ function detectKotlinPluginDeclarations(stripped, masked) {
  */
 export function collectIdentifierAssignmentWrites(stripped, identifier, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
-  const header = new RegExp(String.raw`\b${identifier}\b`, 'g');
+  const header = new RegExp(String.raw`${createIdentifierBoundaryPattern(identifier)}`, 'g');
   const writes = [];
 
   for (const match of scan.matchAll(header)) {
@@ -941,7 +955,10 @@ export function collectPropertyProviderWrites(stripped, propertyName, masked) {
   const writes = [];
 
   for (const method of PROPERTY_PROVIDER_WRITE_METHODS) {
-    const marker = new RegExp(String.raw`\b${propertyName}\s*\.\s*${method}\s*\(`, 'g');
+    const marker = new RegExp(
+      String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\.\s*${method}\s*\(`,
+      'g',
+    );
     for (const match of scan.matchAll(marker)) {
       const openParenIndex = match.index + match[0].length - 1;
       const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
@@ -962,7 +979,10 @@ export function collectPropertyProviderWrites(stripped, propertyName, masked) {
  */
 export function collectPropertyMethodCallWrites(stripped, propertyName, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
-  const callMarker = new RegExp(String.raw`\b${propertyName}\s*\(`, 'g');
+  const callMarker = new RegExp(
+    String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\(`,
+    'g',
+  );
   const writes = [];
 
   for (const match of scan.matchAll(callMarker)) {
@@ -1218,8 +1238,17 @@ export function validateExactJvmTargetExpression(raw) {
  * @param {string} masked
  * @returns {{ start: number, end: number }[]}
  */
+export function isAllowedAndroidConfigurationBlockStart(stripped, androidKeywordIndex) {
+  return isAllowedJavaExtensionBlockStart(stripped, androidKeywordIndex);
+}
+
 export function collectAndroidBlockRanges(stripped, masked) {
-  return collectBlockBodyRanges(stripped, masked, /\bandroid\s*\{/g);
+  return collectFilteredBlockBodyRanges(
+    stripped,
+    masked,
+    /\bandroid\s*\{/g,
+    isAllowedAndroidConfigurationBlockStart,
+  );
 }
 
 export function collectCompileOptionsBlockRanges(stripped, masked) {
@@ -1243,6 +1272,12 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
     if (!insideAndroidBlock && !qualifiedAndroidCompileOptions) {
       continue;
     }
+    if (insideAndroidBlock) {
+      const blockReceiver = explicitReceiverChainBefore(stripped, blockStart);
+      if (blockReceiver !== null) {
+        continue;
+      }
+    }
     if (spoofRanges.some((range) => blockStart >= range.start && blockStart < range.end)) {
       continue;
     }
@@ -1257,6 +1292,32 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
   }
 
   return ranges;
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @returns {boolean}
+ */
+export function isAllowedKotlinOptionsConfigurationBlockStart(stripped, index) {
+  const receiver = explicitReceiverChainBefore(stripped, index);
+  if (receiver === null) {
+    return true;
+  }
+  return new Set(['android', 'kotlin', 'project', 'project.android', 'delegate']).has(receiver);
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @returns {boolean}
+ */
+export function isAllowedKotlinConfigurationBlockStart(stripped, index) {
+  const receiver = explicitReceiverChainBefore(stripped, index);
+  if (receiver === null) {
+    return true;
+  }
+  return receiver === PROJECT_QUALIFIED_CONFIGURATION_RECEIVER;
 }
 
 /**
@@ -1434,6 +1495,47 @@ function collectBlockBodyRanges(stripped, masked, blockOpenRe) {
 /**
  * @param {string} stripped
  * @param {string} masked
+ * @param {RegExp} blockOpenRe
+ * @param {(stripped: string, index: number) => boolean} allowBlockStart
+ * @returns {{ start: number, end: number }[]}
+ */
+function collectFilteredBlockBodyRanges(stripped, masked, blockOpenRe, allowBlockStart) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  /** @type {{ start: number, end: number }[]} */
+  const ranges = [];
+
+  for (const match of scan.matchAll(blockOpenRe)) {
+    if (!allowBlockStart(stripped, match.index)) {
+      continue;
+    }
+    const openBraceIndex = match.index + match[0].length - 1;
+    const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
+    if (body !== null) {
+      ranges.push({
+        start: openBraceIndex + 1,
+        end: openBraceIndex + 1 + body.length,
+      });
+    }
+  }
+
+  return ranges;
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} bodyContentStart
+ * @returns {string}
+ */
+function parseKotlinCompileClosureParameter(stripped, bodyContentStart) {
+  const pos = skipHorizontalWhitespace(stripped, bodyContentStart);
+  const slice = stripped.slice(pos, pos + 200);
+  const explicit = slice.match(/^([A-Za-z_][\w]*)\s*->/);
+  return explicit ? explicit[1] : 'it';
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
  * @returns {{ start: number, end: number }[]}
  */
 export function collectExcludedKotlinSpoofBlockRanges(stripped, masked) {
@@ -1450,6 +1552,13 @@ export function collectExcludedKotlinSpoofBlockRanges(stripped, masked) {
  */
 function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex) {
   let pos = skipHorizontalWhitespace(stripped, afterTypeTokenIndex);
+  if (stripped[pos] === '(') {
+    const emptyCall = stripped.slice(pos).match(/^\(\s*\)/);
+    if (emptyCall) {
+      pos += emptyCall[0].length;
+      pos = skipHorizontalWhitespace(stripped, pos);
+    }
+  }
   if (stripped[pos] === '{') {
     return pos;
   }
@@ -1465,11 +1574,11 @@ function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex) {
 /**
  * @param {string} stripped
  * @param {string} masked
- * @returns {{ start: number, end: number }[]}
+ * @returns {{ start: number, end: number, closureParam: string }[]}
  */
 export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
-  /** @type {{ start: number, end: number }[]} */
+  /** @type {{ start: number, end: number, closureParam: string }[]} */
   const ranges = [];
 
   for (const match of scan.matchAll(/\btasks\.withType\s*\(/g)) {
@@ -1483,9 +1592,14 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (openBraceIndex === -1) {
       continue;
     }
+    const bodyStart = openBraceIndex + 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
-      ranges.push({ start: openBraceIndex + 1, end: openBraceIndex + 1 + body.length });
+      ranges.push({
+        start: bodyStart,
+        end: bodyStart + body.length,
+        closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
+      });
     }
   }
 
@@ -1502,9 +1616,14 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     if (openBraceIndex === -1) {
       continue;
     }
+    const bodyStart = openBraceIndex + 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
-      ranges.push({ start: openBraceIndex + 1, end: openBraceIndex + 1 + body.length });
+      ranges.push({
+        start: bodyStart,
+        end: bodyStart + body.length,
+        closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
+      });
     }
   }
 
@@ -1518,7 +1637,24 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
  */
 export function collectKotlinConfigBlockRanges(stripped, masked) {
   return [
-    ...collectBlockBodyRanges(stripped, masked, /\b(?:kotlinOptions|compilerOptions|kotlin)\s*\{/g),
+    ...collectFilteredBlockBodyRanges(
+      stripped,
+      masked,
+      /\bkotlinOptions\s*\{/g,
+      isAllowedKotlinOptionsConfigurationBlockStart,
+    ),
+    ...collectFilteredBlockBodyRanges(
+      stripped,
+      masked,
+      /\bcompilerOptions\s*\{/g,
+      isAllowedKotlinOptionsConfigurationBlockStart,
+    ),
+    ...collectFilteredBlockBodyRanges(
+      stripped,
+      masked,
+      /\bkotlin\s*\{/g,
+      isAllowedKotlinConfigurationBlockStart,
+    ),
     ...collectKotlinCompileTaskConfigureRanges(stripped, masked),
   ];
 }
@@ -1661,8 +1797,12 @@ export function collectQualifiedJavaToolchainBlockDeclarations(stripped, masked)
  * @param {string} masked
  * @returns {{ index: number, kind: 'chain', body: string }[]}
  */
-export function collectJavaBlockToolchainPropertyChainDeclarations(stripped, masked) {
-  const scan = masked ?? maskStringLiterals(stripped);
+export function collectJavaBlockToolchainPropertyChainDeclarations(
+  stripped,
+  masked,
+  maskOptions = { groovySlashyStrings: true },
+) {
+  const scan = masked ?? maskStringLiterals(stripped, maskOptions);
   const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
   /** @type {{ index: number, kind: 'chain', body: string }[]} */
   const declarations = [];
@@ -1681,7 +1821,7 @@ export function collectJavaBlockToolchainPropertyChainDeclarations(stripped, mas
       continue;
     }
     const javaBodyStart = javaOpenBrace + 1;
-    const javaBodyMasked = maskStringLiterals(javaBody);
+    const javaBodyMasked = maskStringLiterals(javaBody, maskOptions);
     const nestedExtRanges = collectBlockBodyRanges(javaBody, javaBodyMasked, /\bext\s*\{/g);
     const writes = [
       ...collectIdentifierAssignmentWrites(javaBody, 'languageVersion', javaBodyMasked),
@@ -1714,12 +1854,16 @@ export function collectJavaBlockToolchainPropertyChainDeclarations(stripped, mas
  * @param {string} masked
  * @returns {({ index: number, kind: 'block', body: string } | { index: number, kind: 'chain', body: string })[]}
  */
-export function collectAllJavaToolchainDeclarations(stripped, masked) {
+export function collectAllJavaToolchainDeclarations(
+  stripped,
+  masked,
+  maskOptions = { groovySlashyStrings: true },
+) {
   return [
-    ...collectJavaExtensionToolchainDeclarations(stripped, masked),
+    ...collectJavaExtensionToolchainDeclarations(stripped, masked, maskOptions),
     ...collectQualifiedJavaToolchainBlockDeclarations(stripped, masked),
     ...collectJavaToolchainPropertyChainDeclarations(stripped, masked),
-    ...collectJavaBlockToolchainPropertyChainDeclarations(stripped, masked),
+    ...collectJavaBlockToolchainPropertyChainDeclarations(stripped, masked, maskOptions),
   ];
 }
 
@@ -1728,8 +1872,12 @@ export function collectAllJavaToolchainDeclarations(stripped, masked) {
  * @param {string} masked
  * @returns {{ index: number, kind: 'block', body: string }[]}
  */
-export function collectJavaExtensionToolchainDeclarations(stripped, masked) {
-  const scan = masked ?? maskStringLiterals(stripped);
+export function collectJavaExtensionToolchainDeclarations(
+  stripped,
+  masked,
+  maskOptions = { groovySlashyStrings: true },
+) {
+  const scan = masked ?? maskStringLiterals(stripped, maskOptions);
   const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
   /** @type {{ index: number, kind: 'block', body: string }[]} */
   const declarations = [];
@@ -1747,8 +1895,12 @@ export function collectJavaExtensionToolchainDeclarations(stripped, masked) {
     if (javaBody === null) {
       continue;
     }
-    const javaBodyMasked = maskStringLiterals(javaBody);
+    const javaBodyMasked = maskStringLiterals(javaBody, maskOptions);
     for (const toolchainMatch of javaBodyMasked.matchAll(/\btoolchain\s*\{/g)) {
+      const toolchainReceiver = explicitReceiverChainBefore(javaBody, toolchainMatch.index);
+      if (toolchainReceiver !== null) {
+        continue;
+      }
       const toolchainOpenBrace = toolchainMatch.index + toolchainMatch[0].length - 1;
       const toolchainBody = extractBalancedBraceContent(javaBody, toolchainOpenBrace, javaBodyMasked);
       if (toolchainBody === null) {
@@ -1765,13 +1917,17 @@ export function collectJavaExtensionToolchainDeclarations(stripped, masked) {
   return declarations;
 }
 
-export function isJvmToolchainInKotlinScope(stripped, masked, index) {
+export function isJvmToolchainInKotlinScope(stripped, masked, index, maskOptions = { groovySlashyStrings: true }) {
   const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
   if (indexInsideRanges(index, extRanges)) {
     return false;
   }
 
-  if (collectAllJavaToolchainDeclarations(stripped, masked).some((declaration) => declaration.index === index)) {
+  if (
+    collectAllJavaToolchainDeclarations(stripped, masked, maskOptions).some(
+      (declaration) => declaration.index === index,
+    )
+  ) {
     return true;
   }
 
@@ -1810,14 +1966,24 @@ export function isJvmToolchainInKotlinScope(stripped, masked, index) {
  * @returns {boolean}
  */
 export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, writeIndex, receiver) {
+  const configureRanges = collectKotlinCompileTaskConfigureRanges(stripped, masked);
+  const insideConfigure = configureRanges.find(
+    (range) => writeIndex >= range.start && writeIndex < range.end,
+  );
+  if (insideConfigure) {
+    if (receiver === null) {
+      return true;
+    }
+    const param = insideConfigure.closureParam;
+    return (
+      receiver === `${param}.kotlinOptions` || receiver === `${param}.compilerOptions`
+    );
+  }
   if (receiver === null) {
     return true;
   }
   if (isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS)) {
     return true;
-  }
-  if (KOTLIN_COMPILE_TASK_CLOSURE_JVM_TARGET_RECEIVERS.has(receiver)) {
-    return indexInsideRanges(writeIndex, collectKotlinCompileTaskConfigureRanges(stripped, masked));
   }
   return false;
 }
@@ -2022,8 +2188,8 @@ export function validateJvmToolchainBlockBody(blockBody, masked) {
  * @param {string} stripped
  * @returns {{ index: number, kind: 'call' | 'block', body: string }[]}
  */
-export function collectJvmToolchainDeclarations(stripped, masked) {
-  const scan = masked ?? maskStringLiterals(stripped);
+export function collectJvmToolchainDeclarations(stripped, masked, maskOptions = { groovySlashyStrings: true }) {
+  const scan = masked ?? maskStringLiterals(stripped, maskOptions);
   /** @type {{ index: number, kind: 'call' | 'block', body: string }[]} */
   const declarations = [];
 
@@ -2043,10 +2209,10 @@ export function collectJvmToolchainDeclarations(stripped, masked) {
     }
   }
 
-  declarations.push(...collectAllJavaToolchainDeclarations(stripped, scan));
+  declarations.push(...collectAllJavaToolchainDeclarations(stripped, scan, maskOptions));
 
   const scoped = declarations.filter((declaration) =>
-    isJvmToolchainInKotlinScope(stripped, scan, declaration.index),
+    isJvmToolchainInKotlinScope(stripped, scan, declaration.index, maskOptions),
   );
 
   scoped.sort((left, right) => left.index - right.index);
@@ -2073,7 +2239,7 @@ export function evaluateJvmToolchainDeclaration(declaration, masked) {
  */
 export function collectJvmToolchainEvaluations(stripped, masked, maskOptions) {
   const scan = masked ?? maskStringLiterals(stripped, maskOptions);
-  return collectJvmToolchainDeclarations(stripped, scan).map((declaration) => ({
+  return collectJvmToolchainDeclarations(stripped, scan, maskOptions).map((declaration) => ({
     ...declaration,
     result: evaluateJvmToolchainDeclaration(
       declaration,

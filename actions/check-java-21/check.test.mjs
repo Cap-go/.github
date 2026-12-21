@@ -6,7 +6,12 @@ import { describe, it } from 'node:test';
 
 import {
   checkGradleFile,
+  collectCompatibilityWrites,
   collectIdentifierAssignmentWrites,
+  collectKotlinCompileTaskConfigureRanges,
+  isAllowedKotlinJvmTargetExplicitReceiver,
+  maskStringLiterals,
+  stripComments,
   validateGradleContent,
 } from './check.mjs';
 
@@ -2073,6 +2078,138 @@ metadata.jvmToolchain(21)
     const result = validateGradleContent(content);
     assert.equal(result.ok, false);
     assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+});
+
+describe('review thread regressions 0710f2c', () => {
+  it('fails KotlinCompile generic withType().configureEach jvmTarget 17 override', () => {
+    const content = `
+plugins { id 'org.jetbrains.kotlin.android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType<KotlinCompile>().configureEach { task ->
+  task.kotlinOptions.jvmTarget = "17"
+}
+`;
+    const result = validateGradleContent(content, { kotlinDsl: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+  });
+
+  it('ignores dollar-prefixed identifier spoofs for Java compatibility', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+def old$sourceCompatibility = JavaVersion.VERSION_21
+def old$targetCompatibility = JavaVersion.VERSION_21
+`;
+    const stripped = stripComments(content);
+    const masked = maskStringLiterals(stripped);
+    const sourceWrites = collectCompatibilityWrites(stripped, 'sourceCompatibility', masked);
+    const targetWrites = collectCompatibilityWrites(stripped, 'targetCompatibility', masked);
+    assert.equal(sourceWrites.length, 1);
+    assert.equal(targetWrites.length, 1);
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('rejects metadata.compileOptions block inside android', () => {
+    const content = `
+android {
+  metadata.compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+  compileOptions {
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('does not false-pass kts slashy after java block x!! / 2 with nested toolchain 21', () => {
+    const content = `
+plugins { id("org.jetbrains.kotlin.android") }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+val x = 1
+java {
+  x!! / 2
+  toolchain {
+    languageVersion.set(JavaLanguageVersion.of(21))
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+  compilerOptions {
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content, { kotlinDsl: true }).ok, true);
+  });
+
+  it('fails compileTask kotlinOptions jvmTarget 17 and rejects unrelated closure receiver', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach { compileTask ->
+  other.kotlinOptions.jvmTarget = '21'
+  compileTask.kotlinOptions.jvmTarget = '17'
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|Kotlin/i);
+
+    const snippet = `
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach { compileTask ->
+  other.kotlinOptions.jvmTarget = '21'
+}
+`;
+    const stripped = stripComments(snippet);
+    const masked = maskStringLiterals(stripped);
+    const ranges = collectKotlinCompileTaskConfigureRanges(stripped, masked);
+    assert.equal(ranges.length, 1);
+    assert.equal(ranges[0].closureParam, 'compileTask');
+    const otherWriteIndex = stripped.indexOf('other.kotlinOptions');
+    assert.equal(
+      isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, otherWriteIndex, 'other.kotlinOptions'),
+      false,
+    );
+  });
+
+  it('exposes ACTION_PATH in action.yml run step', () => {
+    const actionYaml = fs.readFileSync(
+      path.join(path.dirname(new URL(import.meta.url).pathname), 'action.yml'),
+      'utf8',
+    );
+    assert.match(actionYaml, /ACTION_PATH:\s*\$\{\{\s*github\.action_path\s*\}\}/);
+    assert.match(actionYaml, /node\s+"\$ACTION_PATH\/check\.mjs"/);
   });
 });
 
