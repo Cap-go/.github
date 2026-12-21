@@ -3747,4 +3747,86 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileDebugKotlin
     assert.equal(checkGradleFile(file).ok, false);
     fs.rmSync(dir, { recursive: true });
   });
+
+  it('resolves repeated java toolchain languageVersion conventions to the latest value', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-'));
+    const file = path.join(dir, 'build.gradle');
+    const passing = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(17))
+    languageVersion.convention(JavaLanguageVersion.of(21))
+  }
+}
+`;
+    fs.writeFileSync(file, passing);
+    assert.equal(checkGradleFile(file).ok, true);
+
+    const acrossBlocks = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(17))
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(21))
+  }
+}
+`;
+    fs.writeFileSync(file, acrossBlocks);
+    assert.equal(checkGradleFile(file).ok, true);
+
+    const downgraded = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion.convention(JavaLanguageVersion.of(21))
+    languageVersion.convention(JavaLanguageVersion.of(17))
+  }
+}
+`;
+    fs.writeFileSync(file, downgraded);
+    assert.equal(checkGradleFile(file).ok, false);
+    fs.rmSync(dir, { recursive: true });
+  });
+
+  it('resolves repeated kotlin compilerOptions jvmTarget conventions to the latest value', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'java21-'));
+    const file = path.join(dir, 'build.gradle.kts');
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  compilerOptions {
+    jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+  }
+}
+`;
+    fs.writeFileSync(file, content);
+    assert.equal(checkGradleFile(file).ok, true);
+    fs.rmSync(dir, { recursive: true });
+  });
 });

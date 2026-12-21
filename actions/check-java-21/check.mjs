@@ -1069,7 +1069,14 @@ export function collectPropertyConventionWrites(stripped, propertyName, masked) 
  * @returns {T[]}
  */
 function selectEffectivePropertyWrites(explicitWrites, conventionWrites) {
-  return explicitWrites.length > 0 ? explicitWrites : conventionWrites;
+  if (explicitWrites.length > 0) {
+    return explicitWrites;
+  }
+  if (conventionWrites.length <= 1) {
+    return conventionWrites;
+  }
+  const sorted = [...conventionWrites].sort((left, right) => left.index - right.index);
+  return [sorted.at(-1)];
 }
 
 /**
@@ -2218,7 +2225,14 @@ export function collectAllJavaToolchainDeclarations(
   const withLanguageVersion = tagged.filter((decl) => !decl.missingLanguageVersion);
   const candidateDecls = withLanguageVersion.length > 0 ? withLanguageVersion : tagged;
   const explicitCombined = candidateDecls.filter((decl) => !decl.isConvention);
-  return explicitCombined.length > 0 ? explicitCombined : candidateDecls;
+  if (explicitCombined.length > 0) {
+    return explicitCombined;
+  }
+  if (candidateDecls.length > 1 && candidateDecls.every((decl) => decl.isConvention)) {
+    const sorted = [...candidateDecls].sort((left, right) => left.index - right.index);
+    return [sorted.at(-1)];
+  }
+  return candidateDecls;
 }
 
 /**
@@ -2741,8 +2755,15 @@ export function collectJvmToolchainDeclarations(stripped, masked, maskOptions = 
   const withLanguageVersion = tagged.filter((decl) => !decl.missingLanguageVersion);
   const candidateDecls = withLanguageVersion.length > 0 ? withLanguageVersion : tagged;
   const explicitScoped = candidateDecls.filter((decl) => !decl.isConvention);
-  const effective = explicitScoped.length > 0 ? explicitScoped : candidateDecls;
+  let effective = explicitScoped.length > 0 ? explicitScoped : candidateDecls;
   effective.sort((left, right) => left.index - right.index);
+  if (
+    explicitScoped.length === 0 &&
+    effective.length > 1 &&
+    effective.every((decl) => decl.isConvention)
+  ) {
+    effective = [effective.at(-1)];
+  }
   return effective;
 }
 
@@ -2932,13 +2953,18 @@ export function collectJvmTargetWrites(stripped, masked) {
   const explicitScopeKeys = new Set(explicitScoped.map((write) => scopeKeyForWrite(write).key));
   const isCoveredByExplicitWithType = (taskType) =>
     Boolean(taskType) && explicitScopeKeys.has(`task:withType:${taskType}`);
-  const effectiveConventions = conventionScoped.filter((write) => {
+  const latestConventionByScope = new Map();
+  for (const write of conventionScoped) {
     const info = scopeKeyForWrite(write);
-    if (explicitScopeKeys.has(info.key)) {
-      return false;
+    if (explicitScopeKeys.has(info.key) || isCoveredByExplicitWithType(info.taskType)) {
+      continue;
     }
-    return !isCoveredByExplicitWithType(info.taskType);
-  });
+    const prev = latestConventionByScope.get(info.key);
+    if (!prev || write.index > prev.index) {
+      latestConventionByScope.set(info.key, write);
+    }
+  }
+  const effectiveConventions = [...latestConventionByScope.values()];
   const scoped = [...explicitScoped, ...effectiveConventions];
   scoped.sort((left, right) => left.index - right.index);
   return scoped;
