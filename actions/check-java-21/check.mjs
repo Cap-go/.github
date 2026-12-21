@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 const ALLOWED_JAVA_COMPAT_VALUE = 'JavaVersion.VERSION_21';
 
 const JVM_TOOLCHAIN_CALL_MARKER_RE = /\bjvmToolchain\s*\(/g;
+const JVM_TOOLCHAIN_BARE_CALL_MARKER_RE = /\bjvmToolchain[ \t]+(?![=({\s.?])/g;
 const JVM_TOOLCHAIN_BLOCK_MARKER_RE = /\bjvmToolchain\s*\{/g;
 
 const JAVA_LANGUAGE_VERSION_EXACT_21_RE =
@@ -2458,10 +2459,13 @@ export function collectJvmToolchainDeclarations(stripped, masked, maskOptions = 
   /** @type {{ index: number, kind: 'call' | 'block', body: string }[]} */
   const declarations = [];
 
+  const seenIndices = new Set();
+
   for (const match of scan.matchAll(JVM_TOOLCHAIN_CALL_MARKER_RE)) {
     const openParenIndex = match.index + match[0].length - 1;
     const body = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (body !== null) {
+      seenIndices.add(match.index);
       declarations.push({ index: match.index, kind: 'call', body });
     }
   }
@@ -2470,7 +2474,20 @@ export function collectJvmToolchainDeclarations(stripped, masked, maskOptions = 
     const openBraceIndex = match.index + match[0].length - 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
+      seenIndices.add(match.index);
       declarations.push({ index: match.index, kind: 'block', body });
+    }
+  }
+
+  for (const match of scan.matchAll(JVM_TOOLCHAIN_BARE_CALL_MARKER_RE)) {
+    if (seenIndices.has(match.index)) {
+      continue;
+    }
+    const argStart = match.index + match[0].length;
+    const rhs = extractAssignmentRhs(stripped, argStart, scan);
+    if (rhs) {
+      seenIndices.add(match.index);
+      declarations.push({ index: match.index, kind: 'call', body: rhs });
     }
   }
 

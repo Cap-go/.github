@@ -2970,6 +2970,66 @@ kotlin {
     assert.equal(result.ok, false);
     assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
   });
+
+  it('rejects Groovy whitespace-form jvmToolchain 17 even with jvmTarget 21', () => {
+    const gradle = `
+plugins {
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain 17
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /toolchain/i);
+  });
+
+  it('accepts Groovy whitespace-form jvmToolchain 21 as Kotlin target', () => {
+    const gradle = `
+plugins {
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain 21
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(result.ok, true);
+  });
+
+  it('rejects inline single-line Groovy whitespace-form jvmToolchain 17 followed by semicolon', () => {
+    const gradle = `
+plugins {
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin { jvmToolchain 17; compilerOptions { jvmTarget.set(JvmTarget.JVM_21) } }
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /toolchain/i);
+  });
 });
 
 describe('checkGradleFile', () => {
