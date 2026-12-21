@@ -1803,9 +1803,25 @@ function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex, sca
  * @param {string} masked
  * @returns {{ start: number, end: number, closureParam: string }[]}
  */
+function buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd) {
+  const namedTask = chainHeader.match(
+    /\btasks\s*\??\.\s*(?:named|register)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/,
+  );
+  if (namedTask) {
+    return `task:named:${namedTask[2]}`;
+  }
+  if (/\btasks\s*\??\.\s*withType\b/.test(chainHeader) && !/\.\s*matching\b/.test(chainHeader)) {
+    const typeMatch = chainHeader.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
+    if (typeMatch) {
+      return `task:withType:${typeMatch[1]}`;
+    }
+  }
+  return `task:block:${bodyStart}:${bodyEnd}`;
+}
+
 export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
-  /** @type {{ start: number, end: number, closureParam: string }[]} */
+  /** @type {{ start: number, end: number, closureParam: string, taskScopeKey: string }[]} */
   const ranges = [];
 
   for (const match of scan.matchAll(/\btasks\s*\??\.\s*(?:withType|named)\s*\(/g)) {
@@ -1826,10 +1842,13 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     const bodyStart = openBraceIndex + 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
+      const bodyEnd = bodyStart + body.length;
+      const chainHeader = stripped.slice(match.index, openBraceIndex);
       ranges.push({
         start: bodyStart,
-        end: bodyStart + body.length,
+        end: bodyEnd,
         closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
+        taskScopeKey: buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd),
       });
     }
   }
@@ -1850,10 +1869,13 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     const bodyStart = openBraceIndex + 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body !== null) {
+      const bodyEnd = bodyStart + body.length;
+      const chainHeader = stripped.slice(match.index, openBraceIndex);
       ranges.push({
         start: bodyStart,
-        end: bodyStart + body.length,
+        end: bodyEnd,
         closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
+        taskScopeKey: buildKotlinCompileTaskScopeKey(chainHeader, bodyStart, bodyEnd),
       });
     }
   }
@@ -2827,6 +2849,9 @@ export function collectJvmTargetWrites(stripped, masked) {
     };
 
     for (const range of enclosing) {
+      if (range.taskScopeKey) {
+        return range.taskScopeKey;
+      }
       const header = blockHeaderBefore(range.start);
       const namedTask = header.match(/\btasks\s*\??\.\s*(?:named|register)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/);
       if (namedTask) {

@@ -3552,6 +3552,28 @@ tasks.withType<KotlinCompile>().matching({ it.name.contains("Release") }).config
       false,
     );
   });
+
+  it('keeps separate matching-filtered task collections isolated for convention suppression', () => {
+    const ktsSeparateMatching = `${JAVA_21_COMPILE}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType<KotlinCompile>().matching { it.name.contains("Debug") }.configureEach {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+tasks.withType<KotlinCompile>().matching { it.name.contains("Release") }.configureEach {
+  compilerOptions {
+    jvmTarget.convention(JvmTarget.JVM_17)
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(ktsSeparateMatching, 'android/build.gradle.kts', { hasKotlinSources: true }).ok,
+      false,
+    );
+  });
 });
 
 describe('checkGradleFile', () => {
