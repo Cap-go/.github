@@ -5029,4 +5029,57 @@ other.tasks.getByName('compileReleaseKotlin').compilerOptions.jvmTarget.set(org.
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('preserves task identity across direct task lookup conventions and explicit writes', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-java-21-'));
+    try {
+      const groovyFile = path.join(dir, 'build.gradle');
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.getByName('compileDebugKotlin').compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+tasks.getByName('compileReleaseKotlin').compilerOptions.jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+`,
+      );
+      assert.equal(checkGradleFile(groovyFile).ok, false);
+
+      fs.writeFileSync(
+        groovyFile,
+        `
+plugins {
+  id 'com.android.library'
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.getByName('compileReleaseKotlin').compilerOptions.jvmTarget.convention(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+tasks.getByName('compileReleaseKotlin').compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+`,
+      );
+      const valid = checkGradleFile(groovyFile);
+      assert.equal(valid.ok, true, JSON.stringify(valid));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

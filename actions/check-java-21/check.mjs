@@ -3392,6 +3392,26 @@ export function collectJvmTargetWrites(stripped, masked) {
       return stripped.slice(headerStart, rangeStart);
     };
 
+    const extractNamedTaskFromText = (text) => {
+      const typeMatch = text.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
+      const taskType = typeMatch ? typeMatch[1] : null;
+      const methodMatches = [
+        ...text.matchAll(
+          /(?:\btasks|\bgetTasks\s*\(\s*\))\s*\??\.\s*(?:named|register|create|getByName|findByName|maybeCreate|replace|getByPath|findByPath)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/g,
+        ),
+      ];
+      if (methodMatches.length > 0) {
+        return { taskName: methodMatches.at(-1)[2], taskType };
+      }
+      const indexMatches = [
+        ...text.matchAll(/(?:\btasks|\bgetTasks\s*\(\s*\))\s*\[\s*(['"])([^'"]+)\1\s*\]/g),
+      ];
+      if (indexMatches.length > 0) {
+        return { taskName: indexMatches.at(-1)[2], taskType };
+      }
+      return null;
+    };
+
     for (const range of enclosing) {
       if (range.taskScopeKey) {
         return { key: range.taskScopeKey, taskType: range.taskType ?? null };
@@ -3399,9 +3419,9 @@ export function collectJvmTargetWrites(stripped, masked) {
       const header = blockHeaderBefore(range.start);
       const headerTypeMatch = header.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
       const headerTaskType = headerTypeMatch ? headerTypeMatch[1] : null;
-      const namedTask = header.match(/\btasks\s*\??\.\s*(?:named|register|create)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/);
+      const namedTask = extractNamedTaskFromText(header);
       if (namedTask) {
-        return { key: `task:named:${namedTask[2]}`, taskType: headerTaskType };
+        return { key: `task:named:${namedTask.taskName}`, taskType: namedTask.taskType };
       }
       if (/\btasks\s*\??\.\s*withType\b/.test(header) && !/\.\s*matching\b/.test(header)) {
         if (headerTaskType) {
@@ -3410,6 +3430,14 @@ export function collectJvmTargetWrites(stripped, masked) {
       }
       if (/\btasks\s*\??\.\s*(?:withType|matching|configureEach|all)\b/.test(header)) {
         return { key: `task:block:${range.start}:${range.end}`, taskType: headerTaskType };
+      }
+    }
+
+    if (normReceiver === 'kotlinTask.compilerOptions' || normReceiver === 'kotlinTask.kotlinOptions') {
+      const directHeader = blockHeaderBefore(write.index);
+      const directNamedTask = extractNamedTaskFromText(directHeader);
+      if (directNamedTask) {
+        return { key: `task:named:${directNamedTask.taskName}`, taskType: directNamedTask.taskType };
       }
     }
 
