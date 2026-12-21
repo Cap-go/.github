@@ -160,6 +160,90 @@ assert jvmTarget == "21"
   });
 });
 
+describe('string literals do not masquerade as configuration writes', () => {
+  it('passes compliant Java 21 build with println mentioning sourceCompatibility', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+println 'sourceCompatibility must be Java 21'
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes compliant Kotlin build with println mentioning jvmTarget', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = "21"
+  }
+}
+println "jvmTarget should be 21"
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails when compileOptions only appears inside an unused triple-quoted string', () => {
+    const content = `
+android {
+}
+"""compileOptions { sourceCompatibility JavaVersion.VERSION_21
+ targetCompatibility JavaVersion.VERSION_21 }"""
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('fails Kotlin when jvmTarget assignment only appears inside a triple-quoted string', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+'''jvmTarget = "21"'''
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes real quoted jvmTarget string literals', () => {
+    for (const jvm of [`jvmTarget = "21"`, `jvmTarget = '21'`]) {
+      const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    ${jvm}
+  }
+}
+`;
+      assert.equal(validateGradleContent(content).ok, true, jvm);
+    }
+  });
+});
+
 describe('validateGradleContent', () => {
   it('passes valid Java-only build.gradle with JavaVersion.VERSION_21', () => {
     const result = validateGradleContent(JAVA_21_COMPILE);

@@ -13,8 +13,7 @@ const JAVA_LANGUAGE_VERSION_EXACT_21_RE =
 const JAVA_LANGUAGE_VERSION_EXACT_OTHER_RE =
   /^(?:org\.gradle\.jvm\.toolchain\.)?JavaLanguageVersion\.of\s*\(\s*(\d+)\s*\)$/;
 
-const KOTLIN_PLUGIN_RE =
-  /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b|kotlin\s*\(\s*["']android["']\s*\)/i;
+const KOTLIN_PLUGIN_ID_RE = /\bkotlin-android\b|org\.jetbrains\.kotlin\.android\b/i;
 const KOTLIN_VERSION_CATALOG_ALIAS_RE =
   /\balias\s*\([^)]*kotlin[^)]*android[^)]*\)/i;
 const KOTLIN_BLOCK_RE = /\bkotlin\s*\{/;
@@ -196,11 +195,183 @@ export function extractAssignmentRhs(stripped, rhsStart) {
  * @param {string} identifier
  * @returns {{ index: number, expression: string }[]}
  */
-export function collectIdentifierAssignmentWrites(stripped, identifier) {
+/**
+ * @param {string} stripped
+ * @returns {string}
+ */
+export function maskStringLiterals(stripped) {
+  /** @type {string[]} */
+  const out = [...stripped];
+  const len = stripped.length;
+  let i = 0;
+
+  while (i < len) {
+    const triple = stripped.slice(i, i + 3);
+    if (triple === '"""' || triple === "'''") {
+      const close = triple;
+      const contentStart = i + 3;
+      let j = contentStart;
+      while (j < len) {
+        if (stripped.slice(j, j + 3) === close) {
+          for (let k = contentStart; k < j; k += 1) {
+            if (out[k] !== '\n' && out[k] !== '\r') {
+              out[k] = ' ';
+            }
+          }
+          i = j + 3;
+          break;
+        }
+        j += 1;
+      }
+      if (j >= len) {
+        return out.join('');
+      }
+      continue;
+    }
+
+    const quote = stripped[i];
+    if (quote === '"' || quote === "'") {
+      const contentStart = i + 1;
+      let j = contentStart;
+      while (j < len) {
+        if (stripped[j] === '\\' && j + 1 < len) {
+          j += 2;
+          continue;
+        }
+        if (stripped[j] === quote) {
+          for (let k = contentStart; k < j; k += 1) {
+            if (out[k] !== '\n' && out[k] !== '\r') {
+              out[k] = ' ';
+            }
+          }
+          i = j + 1;
+          break;
+        }
+        j += 1;
+      }
+      if (j >= len) {
+        return out.join('');
+      }
+      continue;
+    }
+
+    i += 1;
+  }
+
+  return out.join('');
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @returns {number}
+ */
+function skipHorizontalWhitespace(stripped, index) {
+  let i = index;
+  while (i < stripped.length && /[ \t]/.test(stripped[i])) {
+    i += 1;
+  }
+  return i;
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} index
+ * @returns {{ value: string, end: number } | null}
+ */
+export function parseQuotedStringLiteral(stripped, index) {
+  let i = skipHorizontalWhitespace(stripped, index);
+  const triple = stripped.slice(i, i + 3);
+  if (triple === '"""' || triple === "'''") {
+    const close = triple;
+    const contentStart = i + 3;
+    let j = contentStart;
+    while (j < stripped.length) {
+      if (stripped.slice(j, j + 3) === close) {
+        return { value: stripped.slice(contentStart, j), end: j + 3 };
+      }
+      j += 1;
+    }
+    return null;
+  }
+
+  const quote = stripped[i];
+  if (quote !== '"' && quote !== "'") {
+    return null;
+  }
+
+  let j = i + 1;
+  while (j < stripped.length) {
+    if (stripped[j] === '\\' && j + 1 < stripped.length) {
+      j += 2;
+      continue;
+    }
+    if (stripped[j] === quote) {
+      return { value: stripped.slice(i + 1, j), end: j + 1 };
+    }
+    j += 1;
+  }
+
+  return null;
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {boolean}
+ */
+function detectKotlinPluginDeclarations(stripped, masked) {
+  for (const match of masked.matchAll(/\bapply\s+plugin\b/g)) {
+    let pos = match.index + match[0].length;
+    pos = skipHorizontalWhitespace(stripped, pos);
+    if (stripped[pos] === ':') {
+      pos = skipHorizontalWhitespace(stripped, pos + 1);
+    }
+    const literal = parseQuotedStringLiteral(stripped, pos);
+    if (literal && KOTLIN_PLUGIN_ID_RE.test(literal.value)) {
+      return true;
+    }
+  }
+
+  for (const match of masked.matchAll(/\bid\b/g)) {
+    let pos = match.index + match[0].length;
+    pos = skipHorizontalWhitespace(stripped, pos);
+    if (stripped[pos] === '(') {
+      pos = skipHorizontalWhitespace(stripped, pos + 1);
+    }
+    const literal = parseQuotedStringLiteral(stripped, pos);
+    if (literal && KOTLIN_PLUGIN_ID_RE.test(literal.value)) {
+      return true;
+    }
+  }
+
+  for (const match of masked.matchAll(/\bkotlin\s*\(/g)) {
+    const openParenIndex = match.index + match[0].length - 1;
+    const inner = extractBalancedParenContent(stripped, openParenIndex);
+    if (inner === null) {
+      continue;
+    }
+    const literal = parseQuotedStringLiteral(inner, 0);
+    if (literal && /^android$/i.test(literal.value.trim())) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} identifier
+ * @param {string} [masked]
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function collectIdentifierAssignmentWrites(stripped, identifier, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
   const header = new RegExp(String.raw`\b${identifier}\b`, 'g');
   const writes = [];
 
-  for (const match of stripped.matchAll(header)) {
+  for (const match of scan.matchAll(header)) {
     const after = stripped.slice(match.index + match[0].length);
     const separator = matchAssignmentSeparator(after);
     if (!separator) {
@@ -310,11 +481,12 @@ export function extractBalancedBraceContent(stripped, openBraceIndex) {
  * @param {string} propertyName
  * @returns {string[]}
  */
-export function collectPropertySetArguments(stripped, propertyName) {
+export function collectPropertySetArguments(stripped, propertyName, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
   const marker = new RegExp(String.raw`\b${propertyName}\.set\s*\(`, 'g');
   const argumentsList = [];
 
-  for (const match of stripped.matchAll(marker)) {
+  for (const match of scan.matchAll(marker)) {
     const openParenIndex = match.index + match[0].length - 1;
     const inner = extractBalancedParenContent(stripped, openParenIndex);
     if (inner !== null) {
@@ -330,11 +502,12 @@ export function collectPropertySetArguments(stripped, propertyName) {
  * @param {string} propertyName
  * @returns {{ index: number, expression: string }[]}
  */
-export function collectPropertySetWrites(stripped, propertyName) {
+export function collectPropertySetWrites(stripped, propertyName, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
   const setMarker = new RegExp(String.raw`\b${propertyName}\.set\s*\(`, 'g');
   const writes = [];
 
-  for (const match of stripped.matchAll(setMarker)) {
+  for (const match of scan.matchAll(setMarker)) {
     const openParenIndex = match.index + match[0].length - 1;
     const inner = extractBalancedParenContent(stripped, openParenIndex);
     if (inner !== null) {
@@ -350,11 +523,12 @@ export function collectPropertySetWrites(stripped, propertyName) {
  * @param {string} propertyName
  * @returns {{ index: number, expression: string }[]}
  */
-export function collectPropertyMethodCallWrites(stripped, propertyName) {
+export function collectPropertyMethodCallWrites(stripped, propertyName, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
   const callMarker = new RegExp(String.raw`\b${propertyName}\s*\(`, 'g');
   const writes = [];
 
-  for (const match of stripped.matchAll(callMarker)) {
+  for (const match of scan.matchAll(callMarker)) {
     const openParenIndex = match.index + match[0].length - 1;
     const inner = extractBalancedParenContent(stripped, openParenIndex);
     if (inner !== null) {
@@ -426,12 +600,13 @@ export function stripComments(code) {
  * @param {string} stripped
  * @returns {boolean}
  */
-export function usesKotlin(stripped) {
+export function usesKotlin(stripped, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
   return (
-    KOTLIN_PLUGIN_RE.test(stripped) ||
-    KOTLIN_VERSION_CATALOG_ALIAS_RE.test(stripped) ||
-    KOTLIN_BLOCK_RE.test(stripped) ||
-    KOTLIN_OPTIONS_RE.test(stripped)
+    detectKotlinPluginDeclarations(stripped, scan) ||
+    KOTLIN_VERSION_CATALOG_ALIAS_RE.test(scan) ||
+    KOTLIN_BLOCK_RE.test(scan) ||
+    KOTLIN_OPTIONS_RE.test(scan)
   );
 }
 
@@ -543,13 +718,13 @@ export function validateExactJvmTargetExpression(raw) {
  * @param {'sourceCompatibility' | 'targetCompatibility'} label
  * @returns {{ index: number, expression: string }[]}
  */
-export function collectCompatibilityWrites(stripped, label) {
+export function collectCompatibilityWrites(stripped, label, masked) {
   /** @type {{ index: number, expression: string }[]} */
   const writes = [];
 
-  writes.push(...collectIdentifierAssignmentWrites(stripped, label));
-  writes.push(...collectPropertySetWrites(stripped, label));
-  writes.push(...collectPropertyMethodCallWrites(stripped, label));
+  writes.push(...collectIdentifierAssignmentWrites(stripped, label, masked));
+  writes.push(...collectPropertySetWrites(stripped, label, masked));
+  writes.push(...collectPropertyMethodCallWrites(stripped, label, masked));
 
   writes.sort((left, right) => left.index - right.index);
   return writes;
@@ -560,8 +735,8 @@ export function collectCompatibilityWrites(stripped, label) {
  * @param {'sourceCompatibility' | 'targetCompatibility'} label
  * @returns {string[]}
  */
-export function collectCompatibilityAssignments(stripped, label) {
-  return collectCompatibilityWrites(stripped, label).map((write) => write.expression);
+export function collectCompatibilityAssignments(stripped, label, masked) {
+  return collectCompatibilityWrites(stripped, label, masked).map((write) => write.expression);
 }
 
 /**
@@ -599,8 +774,8 @@ export function jvmTargetVersionsFromSetArgument(inner) {
  * @param {'sourceCompatibility' | 'targetCompatibility'} label
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
-export function validateJavaVersionAssignments(stripped, label) {
-  const assignments = collectCompatibilityAssignments(stripped, label);
+export function validateJavaVersionAssignments(stripped, label, masked) {
+  const assignments = collectCompatibilityAssignments(stripped, label, masked);
 
   if (assignments.length === 0) {
     return {
@@ -676,10 +851,11 @@ export function validateJavaLanguageVersionExpression(expression) {
  * @param {string} blockBody
  * @returns {{ index: number, expression: string }[]}
  */
-export function collectLanguageVersionWrites(blockBody) {
+export function collectLanguageVersionWrites(blockBody, masked) {
+  const blockMasked = masked ?? maskStringLiterals(blockBody);
   const writes = [
-    ...collectIdentifierAssignmentWrites(blockBody, 'languageVersion'),
-    ...collectPropertySetWrites(blockBody, 'languageVersion'),
+    ...collectIdentifierAssignmentWrites(blockBody, 'languageVersion', blockMasked),
+    ...collectPropertySetWrites(blockBody, 'languageVersion', blockMasked),
   ];
 
   writes.sort((left, right) => left.index - right.index);
@@ -690,8 +866,8 @@ export function collectLanguageVersionWrites(blockBody) {
  * @param {string} blockBody
  * @returns {{ ok: true, version: '21' } | { ok: false, reason: string, version?: string }}
  */
-export function validateJvmToolchainBlockBody(blockBody) {
-  const writes = collectLanguageVersionWrites(blockBody);
+export function validateJvmToolchainBlockBody(blockBody, masked) {
+  const writes = collectLanguageVersionWrites(blockBody, masked);
 
   if (writes.length === 0) {
     return { ok: false, reason: 'missing_language_version' };
@@ -711,11 +887,12 @@ export function validateJvmToolchainBlockBody(blockBody) {
  * @param {string} stripped
  * @returns {{ index: number, kind: 'call' | 'block', body: string }[]}
  */
-export function collectJvmToolchainDeclarations(stripped) {
+export function collectJvmToolchainDeclarations(stripped, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
   /** @type {{ index: number, kind: 'call' | 'block', body: string }[]} */
   const declarations = [];
 
-  for (const match of stripped.matchAll(JVM_TOOLCHAIN_CALL_MARKER_RE)) {
+  for (const match of scan.matchAll(JVM_TOOLCHAIN_CALL_MARKER_RE)) {
     const openParenIndex = match.index + match[0].length - 1;
     const body = extractBalancedParenContent(stripped, openParenIndex);
     if (body !== null) {
@@ -723,7 +900,7 @@ export function collectJvmToolchainDeclarations(stripped) {
     }
   }
 
-  for (const match of stripped.matchAll(JVM_TOOLCHAIN_BLOCK_MARKER_RE)) {
+  for (const match of scan.matchAll(JVM_TOOLCHAIN_BLOCK_MARKER_RE)) {
     const openBraceIndex = match.index + match[0].length - 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex);
     if (body !== null) {
@@ -739,21 +916,25 @@ export function collectJvmToolchainDeclarations(stripped) {
  * @param {{ kind: 'call' | 'block', body: string }} declaration
  * @returns {{ ok: true, version: '21' } | { ok: false, reason: string, version?: string }}
  */
-export function evaluateJvmToolchainDeclaration(declaration) {
+export function evaluateJvmToolchainDeclaration(declaration, masked) {
   if (declaration.kind === 'call') {
     return validateJvmToolchainCallArgument(declaration.body);
   }
-  return validateJvmToolchainBlockBody(declaration.body);
+  return validateJvmToolchainBlockBody(declaration.body, masked);
 }
 
 /**
  * @param {string} stripped
  * @returns {{ index: number, kind: 'call' | 'block', body: string, result: ReturnType<typeof evaluateJvmToolchainDeclaration> }[]}
  */
-export function collectJvmToolchainEvaluations(stripped) {
-  return collectJvmToolchainDeclarations(stripped).map((declaration) => ({
+export function collectJvmToolchainEvaluations(stripped, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  return collectJvmToolchainDeclarations(stripped, scan).map((declaration) => ({
     ...declaration,
-    result: evaluateJvmToolchainDeclaration(declaration),
+    result: evaluateJvmToolchainDeclaration(
+      declaration,
+      declaration.kind === 'block' ? maskStringLiterals(declaration.body) : undefined,
+    ),
   }));
 }
 
@@ -761,8 +942,8 @@ export function collectJvmToolchainEvaluations(stripped) {
  * @param {string} stripped
  * @returns {string[]}
  */
-export function collectJvmToolchainVersions(stripped) {
-  return collectJvmToolchainEvaluations(stripped)
+export function collectJvmToolchainVersions(stripped, masked) {
+  return collectJvmToolchainEvaluations(stripped, masked)
     .filter((entry) => entry.result.ok)
     .map((entry) => entry.result.version);
 }
@@ -771,8 +952,8 @@ export function collectJvmToolchainVersions(stripped) {
  * @param {string} stripped
  * @returns {boolean}
  */
-export function hasValidJvmToolchain21(stripped) {
-  const evaluations = collectJvmToolchainEvaluations(stripped);
+export function hasValidJvmToolchain21(stripped, masked) {
+  const evaluations = collectJvmToolchainEvaluations(stripped, masked);
   if (evaluations.length === 0) {
     return false;
   }
@@ -786,8 +967,8 @@ export function hasValidJvmToolchain21(stripped) {
  * @param {string} stripped
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
-export function validateJvmToolchainCalls(stripped) {
-  const evaluations = collectJvmToolchainEvaluations(stripped);
+export function validateJvmToolchainCalls(stripped, masked) {
+  const evaluations = collectJvmToolchainEvaluations(stripped, masked);
   if (evaluations.length === 0) {
     return { ok: true };
   }
@@ -816,13 +997,13 @@ export function validateJvmToolchainCalls(stripped) {
  * @param {string} stripped
  * @returns {{ index: number, expression: string }[]}
  */
-export function collectJvmTargetWrites(stripped) {
+export function collectJvmTargetWrites(stripped, masked) {
   /** @type {{ index: number, expression: string }[]} */
   const writes = [];
 
-  writes.push(...collectIdentifierAssignmentWrites(stripped, 'jvmTarget'));
-  writes.push(...collectPropertySetWrites(stripped, 'jvmTarget'));
-  writes.push(...collectPropertyMethodCallWrites(stripped, 'jvmTarget'));
+  writes.push(...collectIdentifierAssignmentWrites(stripped, 'jvmTarget', masked));
+  writes.push(...collectPropertySetWrites(stripped, 'jvmTarget', masked));
+  writes.push(...collectPropertyMethodCallWrites(stripped, 'jvmTarget', masked));
 
   writes.sort((left, right) => left.index - right.index);
   return writes;
@@ -832,8 +1013,8 @@ export function collectJvmTargetWrites(stripped) {
  * @param {string} stripped
  * @returns {string[]}
  */
-export function collectExplicitJvmTargetVersions(stripped) {
-  return collectJvmTargetWrites(stripped).map((write) => {
+export function collectExplicitJvmTargetVersions(stripped, masked) {
+  return collectJvmTargetWrites(stripped, masked).map((write) => {
     const version = parseJvmTargetVersionFromAssignment(write.expression);
     return version ?? 'invalid';
   });
@@ -843,8 +1024,8 @@ export function collectExplicitJvmTargetVersions(stripped) {
  * @param {string} stripped
  * @returns {{ ok: true } | { ok: false, message: string }}
  */
-export function validateKotlinJvmTarget(stripped) {
-  const explicit = collectExplicitJvmTargetVersions(stripped);
+export function validateKotlinJvmTarget(stripped, masked) {
+  const explicit = collectExplicitJvmTargetVersions(stripped, masked);
 
   if (explicit.length > 0) {
     if (explicit.every((v) => v === '21')) {
@@ -857,7 +1038,7 @@ export function validateKotlinJvmTarget(stripped) {
     };
   }
 
-  if (hasValidJvmToolchain21(stripped)) {
+  if (hasValidJvmToolchain21(stripped, masked)) {
     return { ok: true };
   }
 
@@ -874,8 +1055,9 @@ export function validateKotlinJvmTarget(stripped) {
  */
 export function validateGradleContent(content) {
   const stripped = stripComments(content);
+  const masked = maskStringLiterals(stripped);
 
-  if (!/\bcompileOptions\b/.test(stripped)) {
+  if (!/\bcompileOptions\b/.test(masked)) {
     return {
       ok: false,
       message:
@@ -883,23 +1065,23 @@ export function validateGradleContent(content) {
     };
   }
 
-  const sourceResult = validateJavaVersionAssignments(stripped, 'sourceCompatibility');
+  const sourceResult = validateJavaVersionAssignments(stripped, 'sourceCompatibility', masked);
   if (!sourceResult.ok) {
     return sourceResult;
   }
 
-  const targetResult = validateJavaVersionAssignments(stripped, 'targetCompatibility');
+  const targetResult = validateJavaVersionAssignments(stripped, 'targetCompatibility', masked);
   if (!targetResult.ok) {
     return targetResult;
   }
 
-  const toolchainResult = validateJvmToolchainCalls(stripped);
+  const toolchainResult = validateJvmToolchainCalls(stripped, masked);
   if (!toolchainResult.ok) {
     return toolchainResult;
   }
 
-  if (usesKotlin(stripped)) {
-    const kotlinResult = validateKotlinJvmTarget(stripped);
+  if (usesKotlin(stripped, masked)) {
+    const kotlinResult = validateKotlinJvmTarget(stripped, masked);
     if (!kotlinResult.ok) {
       return kotlinResult;
     }
