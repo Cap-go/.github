@@ -1196,7 +1196,16 @@ export function collectCompileOptionsBlockRanges(stripped, masked) {
 
   for (const match of scan.matchAll(/\bcompileOptions\s*\{/g)) {
     const blockStart = match.index;
-    if (!androidRanges.some((range) => blockStart >= range.start && blockStart < range.end)) {
+    const insideAndroidBlock = androidRanges.some(
+      (range) => blockStart >= range.start && blockStart < range.end,
+    );
+    const afterCompileOptions = stripped.slice(blockStart);
+    const qualifiedAndroidCompileOptions =
+      (hasDottedReceiverBefore(stripped, blockStart, 'android.') &&
+        /^compileOptions\s*\{/.test(afterCompileOptions)) ||
+      (hasDottedReceiverBefore(stripped, blockStart, 'project.android.') &&
+        /^compileOptions\s*\{/.test(afterCompileOptions));
+    if (!insideAndroidBlock && !qualifiedAndroidCompileOptions) {
       continue;
     }
     if (spoofRanges.some((range) => blockStart >= range.start && blockStart < range.end)) {
@@ -1504,7 +1513,59 @@ function isAllowedJvmToolchainDeclarationReceiver(receiver) {
  * @param {number} index
  * @returns {boolean}
  */
+/**
+ * @param {string} stripped
+ * @param {string} masked
+ * @returns {{ index: number, kind: 'block', body: string }[]}
+ */
+export function collectJavaExtensionToolchainDeclarations(stripped, masked) {
+  const scan = masked ?? maskStringLiterals(stripped);
+  const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
+  /** @type {{ index: number, kind: 'block', body: string }[]} */
+  const declarations = [];
+
+  for (const javaMatch of scan.matchAll(/\bjava\s*\{/g)) {
+    const javaBlockStart = javaMatch.index;
+    if (extRanges.some((range) => javaBlockStart >= range.start && javaBlockStart < range.end)) {
+      continue;
+    }
+    const javaOpenBrace = javaMatch.index + javaMatch[0].length - 1;
+    const javaBody = extractBalancedBraceContent(stripped, javaOpenBrace, scan);
+    if (javaBody === null) {
+      continue;
+    }
+    const javaBodyMasked = maskStringLiterals(javaBody);
+    for (const toolchainMatch of javaBodyMasked.matchAll(/\btoolchain\s*\{/g)) {
+      const toolchainOpenBrace = toolchainMatch.index + toolchainMatch[0].length - 1;
+      const toolchainBody = extractBalancedBraceContent(javaBody, toolchainOpenBrace, javaBodyMasked);
+      if (toolchainBody === null) {
+        continue;
+      }
+      declarations.push({
+        index: javaOpenBrace + 1 + toolchainMatch.index,
+        kind: 'block',
+        body: toolchainBody,
+      });
+    }
+  }
+
+  return declarations;
+}
+
 export function isJvmToolchainInKotlinScope(stripped, masked, index) {
+  const extRanges = collectBlockBodyRanges(stripped, masked, /\bext\s*\{/g);
+  if (indexInsideRanges(index, extRanges)) {
+    return false;
+  }
+
+  if (
+    collectJavaExtensionToolchainDeclarations(stripped, masked).some(
+      (declaration) => declaration.index === index,
+    )
+  ) {
+    return true;
+  }
+
   if (indexInsideRanges(index, collectExcludedKotlinSpoofBlockRanges(stripped, masked))) {
     return false;
   }
@@ -1752,6 +1813,8 @@ export function collectJvmToolchainDeclarations(stripped, masked) {
       declarations.push({ index: match.index, kind: 'block', body });
     }
   }
+
+  declarations.push(...collectJavaExtensionToolchainDeclarations(stripped, scan));
 
   const scoped = declarations.filter((declaration) =>
     isJvmToolchainInKotlinScope(stripped, scan, declaration.index),

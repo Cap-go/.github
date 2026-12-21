@@ -1747,6 +1747,62 @@ android {
     assert.match(missingJvm.message, /jvmTarget|Kotlin/i);
   });
 
+  it('accepts top-level android.compileOptions block without android wrapper', () => {
+    const content = `
+android.compileOptions {
+  sourceCompatibility = JavaVersion.VERSION_21
+  targetCompatibility = JavaVersion.VERSION_21
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('accepts top-level project.android.compileOptions block', () => {
+    const content = `
+project.android.compileOptions {
+  sourceCompatibility = JavaVersion.VERSION_21
+  targetCompatibility = JavaVersion.VERSION_21
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('passes Kotlin when Java extension toolchain sets languageVersion 21', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion = JavaLanguageVersion.of(21)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails Kotlin when Java extension toolchain sets languageVersion 17', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain {
+    languageVersion = JavaLanguageVersion.of(17)
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
   it('does not treat metadata.jvmToolchain call as valid toolchain', () => {
     const content = `
 plugins { id 'kotlin-android' }
