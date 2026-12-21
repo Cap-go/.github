@@ -1570,7 +1570,7 @@ function parseKotlinCompileClosureParameter(stripped, bodyContentStart) {
     return groovyParam[1];
   }
   const kotlinParam = slice.match(
-    /^([A-Za-z_][\w]*)\s*:\s*[A-Za-z_][\w$.]*(?:<[^>{};=()]*>)?\s*->/,
+    /^([A-Za-z_][\w]*)\s*:\s*[A-Za-z_][\w$.]*(?:<[^>{};=()]*>)?\??\s*->/,
   );
   return kotlinParam ? kotlinParam[1] : 'it';
 }
@@ -1643,7 +1643,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
   for (const match of scan.matchAll(/\btasks\.withType\s*\(/g)) {
     const openParenIndex = match.index + match[0].length - 1;
     const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
-    if (inner === null || !/KotlinCompile/.test(inner)) {
+    if (inner === null || !/Kotlin(?:Jvm)?Compile/.test(inner)) {
       continue;
     }
     const afterParen = openParenIndex + inner.length + 2;
@@ -1668,7 +1668,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
       continue;
     }
     const typeArg = stripped.slice(match.index, closeAngle + 1);
-    if (!/KotlinCompile/.test(typeArg)) {
+    if (!/Kotlin(?:Jvm)?Compile/.test(typeArg)) {
       continue;
     }
     const openBraceIndex = kotlinCompileConfigureOpenBraceIndex(stripped, closeAngle + 1);
