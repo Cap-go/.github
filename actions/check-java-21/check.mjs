@@ -1612,10 +1612,11 @@ function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex) {
   if (stripped[pos] === '{') {
     return pos;
   }
-  if (stripped[pos] === '.') {
-    const methodMatch = stripped.slice(pos).match(/^\.(?:configureEach|configure|all)\s*\{/);
+  const dotPos = skipAllWhitespace(stripped, pos);
+  if (stripped[dotPos] === '.') {
+    const methodMatch = stripped.slice(dotPos).match(/^\.(?:configureEach|configure|all)\s*\{/);
     if (methodMatch) {
-      return pos + methodMatch[0].length - 1;
+      return dotPos + methodMatch[0].length - 1;
     }
   }
   return -1;
@@ -2019,26 +2020,23 @@ export function isJvmToolchainInKotlinScope(stripped, masked, index, maskOptions
  * @param {string} stripped
  * @param {string} masked
  * @param {{ start: number, end: number, closureParam: string }} configureRange
- * @returns {{ start: number, end: number, closureParam: string }[]}
+ * @returns {{ start: number, end: number, closureParam: string, allowed: boolean }[]}
  */
 function collectNestedTaskKotlinOptionsRanges(stripped, masked, configureRange) {
   const scan = masked ?? maskStringLiterals(stripped);
   const bodySlice = scan.slice(configureRange.start, configureRange.end);
   const param = configureRange.closureParam;
-  /** @type {{ start: number, end: number, closureParam: string }[]} */
+  /** @type {{ start: number, end: number, closureParam: string, allowed: boolean }[]} */
   const ranges = [];
 
   for (const match of bodySlice.matchAll(/\b(kotlinOptions|compilerOptions)\s*\{/g)) {
     const optionName = /** @type {'kotlinOptions' | 'compilerOptions'} */ (match[1]);
     const blockStart = configureRange.start + match.index;
     const blockReceiver = explicitReceiverChainBefore(stripped, blockStart);
-    const allowedReceiver =
+    const allowed =
       blockReceiver === null
         ? !isKotlinJvmTargetImplicitReceiverShadowed(scan, blockStart, configureRange, optionName)
         : blockReceiver === 'this' || blockReceiver === 'delegate' || blockReceiver === param;
-    if (!allowedReceiver) {
-      continue;
-    }
     const openBraceIndex = blockStart + match[0].length - 1;
     const body = extractBalancedBraceContent(stripped, openBraceIndex, scan);
     if (body === null) {
@@ -2049,6 +2047,7 @@ function collectNestedTaskKotlinOptionsRanges(stripped, masked, configureRange) 
       start: bodyStart,
       end: bodyStart + body.length,
       closureParam: parseKotlinCompileClosureParameter(stripped, bodyStart),
+      allowed,
     });
   }
 
@@ -2061,6 +2060,27 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
     (range) => writeIndex >= range.start && writeIndex < range.end,
   );
   if (insideConfigure) {
+    const nestedOptionsRanges = collectNestedTaskKotlinOptionsRanges(
+      stripped,
+      masked,
+      insideConfigure,
+    );
+    const matchingNested = nestedOptionsRanges.filter(
+      (range) => writeIndex >= range.start && writeIndex < range.end,
+    );
+    if (matchingNested.length > 0) {
+      const innermost = matchingNested[matchingNested.length - 1];
+      if (!innermost.allowed) {
+        return false;
+      }
+      if (receiver === null) {
+        return true;
+      }
+      return (
+        receiver === innermost.closureParam ||
+        isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS)
+      );
+    }
     if (receiver === null) {
       return true;
     }
@@ -2087,20 +2107,6 @@ export function isAllowedKotlinJvmTargetExplicitReceiver(stripped, masked, write
         writeIndex,
         insideConfigure,
         'compilerOptions',
-      );
-    }
-    const nestedOptionsRanges = collectNestedTaskKotlinOptionsRanges(
-      stripped,
-      masked,
-      insideConfigure,
-    );
-    const insideNestedOptions = nestedOptionsRanges.find(
-      (range) => writeIndex >= range.start && writeIndex < range.end,
-    );
-    if (insideNestedOptions) {
-      return (
-        receiver === insideNestedOptions.closureParam ||
-        isAllowedExplicitReceiver(receiver, JVM_TARGET_ALLOWED_RECEIVERS)
       );
     }
     return false;

@@ -2415,6 +2415,50 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
     assert.equal(result.ok, false);
     assert.match(result.message, /jvmTarget|Kotlin/i);
   });
+
+  it('ignores implicit jvmTarget inside spoof receiver kotlinOptions block inside KotlinCompile configureEach', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  fake.kotlinOptions {
+    jvmTarget = '17'
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, true);
+  });
+
+  it('fails when multiline tasks.withType().configureEach chain sets jvmTarget to 17', () => {
+    const content = `
+plugins { id 'kotlin-android' }
+android {
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile)
+  .configureEach { task ->
+    task.kotlinOptions.jvmTarget = '17'
+  }
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
+  });
 });
 
 describe('checkGradleFile', () => {
