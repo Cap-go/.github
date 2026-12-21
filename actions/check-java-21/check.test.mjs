@@ -3208,6 +3208,61 @@ kotlin {
 `;
     assert.equal(validateGradleContent(conflictingKotlin, 'android/build.gradle', { hasKotlinSources: true }).ok, false);
   });
+
+  it('resolves named closure parameters in java toolchain and kotlin blocks', () => {
+    const conflictingJavaToolchain = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain { spec ->
+    languageVersion.set(JavaLanguageVersion.of(21))
+    spec.languageVersion.set(JavaLanguageVersion.of(17))
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(conflictingJavaToolchain, 'android/build.gradle', { hasKotlinSources: false }).ok,
+      false,
+    );
+
+    const compliantJavaToolchain = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java {
+  toolchain { spec ->
+    spec.languageVersion.set(JavaLanguageVersion.of(21))
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(compliantJavaToolchain, 'android/build.gradle', { hasKotlinSources: false }).ok,
+      true,
+    );
+
+    const conflictingKotlinBlock = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin { k ->
+  k.jvmToolchain(17)
+}
+`;
+    assert.equal(
+      validateGradleContent(conflictingKotlinBlock, 'android/build.gradle', { hasKotlinSources: true }).ok,
+      false,
+    );
+  });
 });
 
 describe('checkGradleFile', () => {

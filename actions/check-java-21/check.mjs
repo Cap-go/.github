@@ -2135,8 +2135,15 @@ export function isJvmToolchainInKotlinScope(stripped, masked, index, maskOptions
 
   const receiver = explicitReceiverChainBefore(stripped, index);
 
-  if (indexInsideRanges(index, collectKotlinConfigBlockRanges(stripped, masked))) {
-    return isAllowedJvmToolchainDeclarationReceiver(receiver);
+  const matchingKotlinRanges = collectKotlinConfigBlockRanges(stripped, masked).filter(
+    (range) => index >= range.start && index < range.end,
+  );
+  if (matchingKotlinRanges.length > 0) {
+    if (isAllowedJvmToolchainDeclarationReceiver(receiver)) {
+      return true;
+    }
+    const innermost = matchingKotlinRanges[matchingKotlinRanges.length - 1];
+    return receiver !== null && receiver === innermost.closureParam;
   }
 
   if (receiver === null) {
@@ -2448,13 +2455,17 @@ export function validateJavaLanguageVersionExpression(expression) {
  */
 export function collectLanguageVersionWrites(blockBody, masked) {
   const blockMasked = masked ?? maskStringLiterals(blockBody);
+  const closureParam = parseKotlinCompileClosureParameter(blockBody, 0);
   const nestedSpoofRanges = collectBlockBodyRanges(blockBody, blockMasked, /\bext\s*\{/g);
   const filterLvWrite = (write) => {
     if (indexInsideRanges(write.index, nestedSpoofRanges)) {
       return false;
     }
     const receiver = explicitReceiverChainBefore(blockBody, write.index);
-    return isAllowedExplicitReceiver(receiver, LANGUAGE_VERSION_ALLOWED_RECEIVERS);
+    if (isAllowedExplicitReceiver(receiver, LANGUAGE_VERSION_ALLOWED_RECEIVERS)) {
+      return true;
+    }
+    return receiver !== null && receiver === closureParam;
   };
   const explicitScoped = [
     ...collectIdentifierAssignmentWrites(blockBody, 'languageVersion', blockMasked),
