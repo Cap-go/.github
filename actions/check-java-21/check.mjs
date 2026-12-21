@@ -975,16 +975,33 @@ export function collectPropertyProviderWrites(stripped, propertyName, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
   const writes = [];
 
+  const seenIndices = new Set();
   for (const method of PROPERTY_PROVIDER_WRITE_METHODS) {
-    const marker = new RegExp(
+    const parenMarker = new RegExp(
       String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*${method}\s*\(`,
       'g',
     );
-    for (const match of scan.matchAll(marker)) {
+    for (const match of scan.matchAll(parenMarker)) {
       const openParenIndex = match.index + match[0].length - 1;
       const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
       if (inner !== null) {
+        seenIndices.add(match.index);
         writes.push({ index: match.index, expression: normalizeExpression(inner) });
+      }
+    }
+    const bareMarker = new RegExp(
+      String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*${method}[ \t]+(?![=(\s])`,
+      'g',
+    );
+    for (const match of scan.matchAll(bareMarker)) {
+      if (seenIndices.has(match.index)) {
+        continue;
+      }
+      const argStart = match.index + match[0].length;
+      const rhs = extractAssignmentRhs(stripped, argStart, scan);
+      if (rhs) {
+        seenIndices.add(match.index);
+        writes.push({ index: match.index, expression: normalizeExpression(rhs) });
       }
     }
   }
@@ -1003,17 +1020,38 @@ export function collectPropertyProviderWrites(stripped, propertyName, masked) {
 export function collectPropertyConventionWrites(stripped, propertyName, masked) {
   const scan = masked ?? maskStringLiterals(stripped);
   const writes = [];
-  const marker = new RegExp(
+  const seenIndices = new Set();
+  const parenMarker = new RegExp(
     String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*convention\s*\(`,
     'g',
   );
-  for (const match of scan.matchAll(marker)) {
+  for (const match of scan.matchAll(parenMarker)) {
     const openParenIndex = match.index + match[0].length - 1;
     const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (inner !== null) {
+      seenIndices.add(match.index);
       writes.push({
         index: match.index,
         expression: normalizeExpression(inner),
+        isConvention: true,
+      });
+    }
+  }
+  const bareMarker = new RegExp(
+    String.raw`${createIdentifierBoundaryPattern(propertyName)}\s*\??\.\s*convention[ \t]+(?![=(\s])`,
+    'g',
+  );
+  for (const match of scan.matchAll(bareMarker)) {
+    if (seenIndices.has(match.index)) {
+      continue;
+    }
+    const argStart = match.index + match[0].length;
+    const rhs = extractAssignmentRhs(stripped, argStart, scan);
+    if (rhs) {
+      seenIndices.add(match.index);
+      writes.push({
+        index: match.index,
+        expression: normalizeExpression(rhs),
         isConvention: true,
       });
     }

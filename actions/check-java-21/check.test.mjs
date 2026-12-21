@@ -2933,6 +2933,43 @@ java {
     const result = validateGradleContent(gradle, 'android/build.gradle');
     assert.equal(result.ok, false);
   });
+
+  it('fails when Groovy whitespace-form java.toolchain.languageVersion.set sets 17', () => {
+    const gradle = `
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+java.toolchain.languageVersion.set JavaLanguageVersion.of(17)
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle');
+    assert.equal(result.ok, false);
+  });
+
+  it('fails when Groovy whitespace-form compilerOptions jvmTarget.set sets JVM_17', () => {
+    const gradle = `
+plugins {
+  id 'org.jetbrains.kotlin.android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain(21)
+  compilerOptions {
+    jvmTarget.set JvmTarget.JVM_17
+  }
+}
+`;
+    const result = validateGradleContent(gradle, 'android/build.gradle', { hasKotlinSources: true });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /Every explicit jvmTarget assignment must target JVM 21/i);
+  });
 });
 
 describe('checkGradleFile', () => {
