@@ -3456,6 +3456,74 @@ kotlin { kotlinExt ->
       false,
     );
   });
+
+  it('recognizes continuation whitespace before task-selection dot in Groovy and Kotlin DSL', () => {
+    const groovyMultilineTasks = `${JAVA_21_COMPILE}
+kotlin {
+  jvmToolchain(21)
+}
+tasks
+  .withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile)
+  .configureEach { task ->
+    task.kotlinOptions.jvmTarget = '17'
+  }
+`;
+    assert.equal(
+      validateGradleContent(groovyMultilineTasks, 'android/build.gradle', { hasKotlinSources: true }).ok,
+      false,
+    );
+
+    const ktsMultilineTasks = `${JAVA_21_COMPILE}
+kotlin {
+  jvmToolchain(21)
+}
+tasks
+  .withType<KotlinCompile>()
+  .configureEach { task ->
+    task.compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+  }
+`;
+    assert.equal(
+      validateGradleContent(ktsMultilineTasks, 'android/build.gradle.kts', { hasKotlinSources: true }).ok,
+      false,
+    );
+  });
+
+  it('shares convention scope across equivalent withType task configurations', () => {
+    const ktsTwoWithTypeBlocks = `${JAVA_21_COMPILE}
+tasks.withType<KotlinCompile>().configureEach {
+  compilerOptions {
+    jvmTarget.convention(JvmTarget.JVM_17)
+  }
+}
+tasks.withType<KotlinCompile>().configureEach {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(ktsTwoWithTypeBlocks, 'android/build.gradle.kts', { hasKotlinSources: true }).ok,
+      true,
+    );
+
+    const ktsDifferentWithTypeStillFails = `${JAVA_21_COMPILE}
+tasks.withType<KotlinCompile>().configureEach {
+  compilerOptions {
+    jvmTarget.convention(JvmTarget.JVM_17)
+  }
+}
+tasks.withType<KotlinJvmCompile>().configureEach {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_21)
+  }
+}
+`;
+    assert.equal(
+      validateGradleContent(ktsDifferentWithTypeStillFails, 'android/build.gradle.kts', { hasKotlinSources: true }).ok,
+      false,
+    );
+  });
 });
 
 describe('checkGradleFile', () => {

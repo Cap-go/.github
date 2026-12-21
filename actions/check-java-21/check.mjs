@@ -1760,8 +1760,8 @@ function kotlinCompileConfigureOpenBraceIndex(stripped, afterTypeTokenIndex, sca
     return pos;
   }
   const dotPos = skipAllWhitespace(stripped, pos);
-  if (stripped[dotPos] === '.') {
-    const methodMatch = stripped.slice(dotPos).match(/^\.(?:configureEach|configure|all)(?:\s*\(\s*\)|\s*\()?\s*\{/);
+  if (stripped[dotPos] === '.' || (stripped[dotPos] === '?' && stripped[dotPos + 1] === '.')) {
+    const methodMatch = stripped.slice(dotPos).match(/^\??\.\s*(?:configureEach|configure|all)(?:\s*\(\s*\)|\s*\()?\s*\{/);
     if (methodMatch) {
       return dotPos + methodMatch[0].length - 1;
     }
@@ -1779,7 +1779,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
   /** @type {{ start: number, end: number, closureParam: string }[]} */
   const ranges = [];
 
-  for (const match of scan.matchAll(/\btasks\.(?:withType|named)\s*\(/g)) {
+  for (const match of scan.matchAll(/\btasks\s*\??\.\s*(?:withType|named)\s*\(/g)) {
     const openParenIndex = match.index + match[0].length - 1;
     const inner = extractBalancedParenContent(stripped, openParenIndex, scan);
     if (inner === null) {
@@ -1805,7 +1805,7 @@ export function collectKotlinCompileTaskConfigureRanges(stripped, masked) {
     }
   }
 
-  for (const match of scan.matchAll(/\btasks\.(?:withType|named)\s*</g)) {
+  for (const match of scan.matchAll(/\btasks\s*\??\.\s*(?:withType|named)\s*</g)) {
     const closeAngle = stripped.indexOf('>', match.index);
     if (closeAngle === -1) {
       continue;
@@ -2802,6 +2802,12 @@ export function collectJvmTargetWrites(stripped, masked) {
       const namedTask = header.match(/\btasks\s*\??\.\s*(?:named|register)\s*(?:<[^>]*>)?\s*\(\s*(['"])([^'"]+)\1/);
       if (namedTask) {
         return `task:named:${namedTask[2]}`;
+      }
+      if (/\btasks\s*\??\.\s*withType\b/.test(header) && !/\.\s*matching\b/.test(header)) {
+        const typeMatch = header.match(/\b(Kotlin(?:Jvm)?Compile)\b/);
+        if (typeMatch) {
+          return `task:withType:${typeMatch[1]}`;
+        }
       }
       if (/\btasks\s*\??\.\s*(?:withType|matching|configureEach|all)\b/.test(header)) {
         return `task:block:${range.start}:${range.end}`;
