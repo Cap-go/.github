@@ -18,7 +18,18 @@ const ASSIGNMENT_SEPARATOR = '(?:[ \\t]*=\\s*|[ \\t]+)';
 const ASSIGNMENT_VALUE = '([^=\\s;{}][^\\r\\n;{}]*)';
 
 const JVM_TARGET_ENUM_21_RE = /\bJvmTarget\.JVM_21\b/;
-const JAVA_VERSION_ENUM_RE = /\bJavaVersion\.VERSION_\d+\b/g;
+
+const JAVA_COMPAT_EXACT_21_RE = /^(?:org\.gradle\.api\.)?JavaVersion\.VERSION_21$/;
+const JAVA_COMPAT_EXACT_OTHER_RE = /^(?:org\.gradle\.api\.)?JavaVersion\.(VERSION_\d+)$/;
+
+const JVM_TARGET_EXACT_21_RES = [
+  /^['"]21['"]$/,
+  /^21$/,
+  /^(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_21$/,
+  /^(?:org\.gradle\.api\.)?JavaVersion\.VERSION_21\.toString\(\)$/,
+];
+const JVM_TARGET_EXACT_OTHER_ENUM_RE =
+  /^(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_(\d+)$/;
 
 /**
  * @param {string} identifier
@@ -170,8 +181,42 @@ export function usesKotlin(stripped) {
  * @param {string} raw
  * @returns {string}
  */
+export function normalizeExpression(raw) {
+  let value = raw.trim().replace(/,+$/, '').replace(/;+$/, '').trim();
+  while (value.startsWith('(') && value.endsWith(')')) {
+    const inner = value.slice(1, -1).trim();
+    if (inner.length === 0) {
+      break;
+    }
+    value = inner;
+  }
+  return value;
+}
+
+/**
+ * @param {string} raw
+ * @returns {string}
+ */
 export function normalizeCompatAssignmentValue(raw) {
-  return raw.trim().replace(/,+$/, '');
+  return normalizeExpression(raw);
+}
+
+/**
+ * @param {string} raw
+ * @returns {{ ok: true } | { ok: false, reason: 'other_version' | 'unverified', detail?: string }}
+ */
+export function validateExactJavaCompatExpression(raw) {
+  const expr = normalizeExpression(raw);
+  if (JAVA_COMPAT_EXACT_21_RE.test(expr)) {
+    return { ok: true };
+  }
+
+  const other = expr.match(JAVA_COMPAT_EXACT_OTHER_RE);
+  if (other) {
+    return { ok: false, reason: 'other_version', detail: other[0] };
+  }
+
+  return { ok: false, reason: 'unverified' };
 }
 
 /**
@@ -179,7 +224,7 @@ export function normalizeCompatAssignmentValue(raw) {
  * @returns {boolean}
  */
 export function isAllowedJavaCompatValue(value) {
-  return normalizeCompatAssignmentValue(value) === ALLOWED_JAVA_COMPAT_VALUE;
+  return validateExactJavaCompatExpression(value).ok;
 }
 
 /**
@@ -187,17 +232,25 @@ export function isAllowedJavaCompatValue(value) {
  * @returns {boolean}
  */
 export function isAllowedJavaCompatSetArgument(inner) {
-  const trimmed = normalizeCompatAssignmentValue(inner);
-  if (isAllowedJavaCompatValue(trimmed)) {
-    return true;
+  return validateExactJavaCompatExpression(inner).ok;
+}
+
+/**
+ * @param {string} raw
+ * @returns {{ ok: true, version: '21' } | { ok: false, reason: 'other_version' | 'unverified', version?: string }}
+ */
+export function validateExactJvmTargetExpression(raw) {
+  const expr = normalizeExpression(raw);
+  if (JVM_TARGET_EXACT_21_RES.some((re) => re.test(expr))) {
+    return { ok: true, version: '21' };
   }
 
-  const versions = [...inner.matchAll(JAVA_VERSION_ENUM_RE)].map((match) => match[0]);
-  if (versions.length === 0) {
-    return false;
+  const otherEnum = expr.match(JVM_TARGET_EXACT_OTHER_ENUM_RE);
+  if (otherEnum) {
+    return { ok: false, reason: 'other_version', version: otherEnum[1] };
   }
 
-  return versions.every((version) => version === ALLOWED_JAVA_COMPAT_VALUE);
+  return { ok: false, reason: 'unverified' };
 }
 
 /**
@@ -221,14 +274,12 @@ export function collectCompatibilityAssignments(stripped, label) {
  * @returns {string | null}
  */
 export function parseJvmTargetVersionFromAssignment(raw) {
-  const value = normalizeCompatAssignmentValue(raw);
-  const quoted = value.match(/^['"](\d+)['"]$/);
-  if (quoted) {
-    return quoted[1];
+  const result = validateExactJvmTargetExpression(raw);
+  if (result.ok) {
+    return result.version;
   }
-  const enumMatch = value.match(/JvmTarget\.JVM_(\d+)/);
-  if (enumMatch) {
-    return enumMatch[1];
+  if (result.reason === 'other_version' && result.version) {
+    return result.version;
   }
   return null;
 }
@@ -238,13 +289,14 @@ export function parseJvmTargetVersionFromAssignment(raw) {
  * @returns {string[]}
  */
 export function jvmTargetVersionsFromSetArgument(inner) {
-  const fromEnum = [...inner.matchAll(/JvmTarget\.JVM_(\d+)/g)].map((match) => match[1]);
-  if (fromEnum.length > 0) {
-    return fromEnum;
+  const result = validateExactJvmTargetExpression(inner);
+  if (result.ok) {
+    return [result.version];
   }
-
-  const single = parseJvmTargetVersionFromAssignment(inner);
-  return single ? [single] : ['invalid'];
+  if (result.reason === 'other_version' && result.version) {
+    return [result.version];
+  }
+  return ['invalid'];
 }
 
 /**
@@ -262,14 +314,16 @@ export function validateJavaVersionAssignments(stripped, label) {
     };
   }
 
-  if (
-    assignments.some(
-      (value) => !isAllowedJavaCompatValue(value) && !isAllowedJavaCompatSetArgument(value),
-    )
-  ) {
+  const rejected = assignments.filter((value) => !validateExactJavaCompatExpression(value).ok);
+  if (rejected.length > 0) {
+    const hasUnverified = rejected.some(
+      (value) => validateExactJavaCompatExpression(value).reason === 'unverified',
+    );
     return {
       ok: false,
-      message: `Every ${label} assignment must be JavaVersion.VERSION_21; found conflicting values.`,
+      message: hasUnverified
+        ? `Every ${label} assignment must be an exact JavaVersion.VERSION_21 literal, not a dynamic or conditional expression.`
+        : `Every ${label} assignment must be JavaVersion.VERSION_21; found conflicting values.`,
     };
   }
 

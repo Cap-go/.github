@@ -195,6 +195,74 @@ android {
 }
 `;
 
+  it('fails compatibility Elvis fallback expressions', () => {
+    const content = `
+android {
+  compileOptions {
+    sourceCompatibility = project.findProperty('javaVersion') ?: JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /exact|dynamic|conditional|unverified/i);
+  });
+
+  it('fails conditional jvmTarget expressions', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = if (useJava21) JvmTarget.JVM_21 else JvmTarget.JVM_17
+  }
+}
+`;
+    const result = validateGradleContent(content);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /jvmTarget|explicit/i);
+  });
+
+  it('passes exact compatibility and jvmTarget literal forms', () => {
+    const cases = [
+      { compat: 'JavaVersion.VERSION_21', jvm: "jvmTarget = '21'" },
+      { compat: 'JavaVersion.VERSION_21', jvm: 'jvmTarget = "21"' },
+      { compat: 'JavaVersion.VERSION_21', jvm: 'jvmTarget = JvmTarget.JVM_21' },
+      {
+        compat: 'JavaVersion.VERSION_21',
+        jvm: 'jvmTarget = JavaVersion.VERSION_21.toString()',
+      },
+    ];
+
+    for (const { compat, jvm } of cases) {
+      const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility ${compat}
+    targetCompatibility ${compat}
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    ${jvm}
+  }
+}
+`;
+      assert.equal(validateGradleContent(content).ok, true, jvm);
+    }
+  });
+
   it('fails version catalog kotlin alias without jvmTarget 21', () => {
     const result = validateGradleContent(kotlinVersionCatalogBase);
     assert.equal(result.ok, false);
