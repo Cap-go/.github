@@ -20,8 +20,12 @@ const KOTLIN_VERSION_CATALOG_ALIAS_RE =
 const KOTLIN_BLOCK_RE = /\bkotlin\s*\{/;
 const KOTLIN_OPTIONS_RE = /\bkotlinOptions\b|\bcompilerOptions\b/;
 
-const ASSIGNMENT_SEPARATOR = '(?:[ \\t]*=\\s*|[ \\t]+)';
-const ASSIGNMENT_VALUE = '([^=\\s;{}][^\\r\\n;{}]*)';
+const ASSIGNMENT_HEADER_RE = /(?:[ \t]*=\s*|[ \t]+)/;
+
+const TRAILING_CONTINUATION_RE =
+  /(?:\?\?|\?:|\?\.|&&|\|\||->|\+\+|--|[+\-*/%?=:.])\s*$/;
+const LEADING_CONTINUATION_RE =
+  /^(?:\?\?|\?:|\?\.|&&|\|\||->|\+\+|--|[+\-*/%?=:.])/;
 
 const JAVA_COMPAT_EXACT_21_RE = /^(?:org\.gradle\.api\.)?JavaVersion\.VERSION_21$/;
 const JAVA_COMPAT_EXACT_OTHER_RE = /^(?:org\.gradle\.api\.)?JavaVersion\.(VERSION_\d+)$/;
@@ -36,14 +40,150 @@ const JVM_TARGET_EXACT_OTHER_ENUM_RE =
   /^(?:org\.jetbrains\.kotlin\.gradle\.dsl\.)?JvmTarget\.JVM_(\d+)$/;
 
 /**
- * @param {string} identifier
- * @returns {RegExp}
+ * @param {string} line
+ * @returns {boolean}
  */
-export function createIdentifierAssignmentRe(identifier) {
-  return new RegExp(
-    String.raw`\b${identifier}${ASSIGNMENT_SEPARATOR}${ASSIGNMENT_VALUE}`,
-    'g',
-  );
+export function lineStartsAsContinuation(line) {
+  const trimmed = line.trimStart();
+  return trimmed.startsWith('.') || LEADING_CONTINUATION_RE.test(trimmed);
+}
+
+/**
+ * @param {string} line
+ * @returns {boolean}
+ */
+export function lineContinuesExpression(line) {
+  const trimmed = line.trimEnd();
+  if (trimmed.endsWith('.')) {
+    return true;
+  }
+  return TRAILING_CONTINUATION_RE.test(trimmed);
+}
+
+/**
+ * @param {string} line
+ * @returns {boolean}
+ */
+export function isNewStatementLine(line) {
+  const trimmed = line.trimStart();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  if (lineStartsAsContinuation(line)) {
+    return false;
+  }
+  return /^@?[A-Za-z_][\w.]*\b/.test(trimmed);
+}
+
+/**
+ * @param {string} stripped
+ * @param {number} rhsStart
+ * @returns {string}
+ */
+export function extractAssignmentRhs(stripped, rhsStart) {
+  let pos = rhsStart;
+  const len = stripped.length;
+  const depths = { paren: 0, brace: 0, bracket: 0 };
+  let lineStart = rhsStart;
+
+  while (pos < len && /\s/.test(stripped[pos]) && stripped[pos] !== '\n') {
+    pos += 1;
+  }
+  lineStart = pos;
+
+  while (pos < len) {
+    const ch = stripped[pos];
+
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      pos += 1;
+      while (pos < len) {
+        if (stripped[pos] === '\\' && pos + 1 < len) {
+          pos += 2;
+          continue;
+        }
+        if (stripped[pos] === quote) {
+          pos += 1;
+          break;
+        }
+        pos += 1;
+      }
+      continue;
+    }
+
+    if (ch === '(') {
+      depths.paren += 1;
+    } else if (ch === ')') {
+      depths.paren = Math.max(0, depths.paren - 1);
+    } else if (ch === '{') {
+      depths.brace += 1;
+    } else if (ch === '}') {
+      if (depths.paren === 0 && depths.bracket === 0 && depths.brace === 0) {
+        break;
+      }
+      depths.brace = Math.max(0, depths.brace - 1);
+    } else if (ch === '[') {
+      depths.bracket += 1;
+    } else if (ch === ']') {
+      depths.bracket = Math.max(0, depths.bracket - 1);
+    }
+
+    if (ch === ';' && depths.paren === 0 && depths.brace === 0 && depths.bracket === 0) {
+      break;
+    }
+
+    if (
+      ch === '\n' &&
+      depths.paren === 0 &&
+      depths.brace === 0 &&
+      depths.bracket === 0
+    ) {
+      const line = stripped.slice(lineStart, pos);
+      const nextNewline = stripped.indexOf('\n', pos + 1);
+      const nextLine =
+        nextNewline === -1
+          ? stripped.slice(pos + 1)
+          : stripped.slice(pos + 1, nextNewline);
+
+      if (lineContinuesExpression(line) || lineStartsAsContinuation(nextLine)) {
+        pos += 1;
+        lineStart = pos;
+        continue;
+      }
+      if (isNewStatementLine(nextLine)) {
+        break;
+      }
+      break;
+    }
+
+    pos += 1;
+  }
+
+  return stripped.slice(rhsStart, pos).trim();
+}
+
+/**
+ * @param {string} stripped
+ * @param {string} identifier
+ * @returns {{ index: number, expression: string }[]}
+ */
+export function collectIdentifierAssignmentWrites(stripped, identifier) {
+  const header = new RegExp(String.raw`\b${identifier}\b`, 'g');
+  const writes = [];
+
+  for (const match of stripped.matchAll(header)) {
+    const after = stripped.slice(match.index + match[0].length);
+    const separator = after.match(ASSIGNMENT_HEADER_RE);
+    if (!separator || separator.index !== 0) {
+      continue;
+    }
+
+    const rhsStart = match.index + match[0].length + separator[0].length;
+    const expression = normalizeExpression(extractAssignmentRhs(stripped, rhsStart));
+    writes.push({ index: match.index, expression });
+  }
+
+  return writes;
 }
 
 /**
@@ -296,8 +436,17 @@ export function normalizeCompatAssignmentValue(raw) {
  */
 export function validateExactJavaCompatExpression(raw) {
   const expr = normalizeExpression(raw);
+  const embedded = [...expr.matchAll(/\bJavaVersion\.(VERSION_\d+)\b/g)].map((match) => match[0]);
+  if (embedded.some((version) => version !== 'JavaVersion.VERSION_21')) {
+    return { ok: false, reason: 'other_version', detail: embedded.find((v) => v !== 'JavaVersion.VERSION_21') };
+  }
+
   if (JAVA_COMPAT_EXACT_21_RE.test(expr)) {
     return { ok: true };
+  }
+
+  if (embedded.length > 0) {
+    return { ok: false, reason: 'unverified' };
   }
 
   const other = expr.match(JAVA_COMPAT_EXACT_OTHER_RE);
@@ -330,8 +479,21 @@ export function isAllowedJavaCompatSetArgument(inner) {
  */
 export function validateExactJvmTargetExpression(raw) {
   const expr = normalizeExpression(raw);
+  const embeddedJvm = [...expr.matchAll(/JvmTarget\.JVM_(\d+)/g)].map((match) => match[1]);
+  if (embeddedJvm.some((version) => version !== '21')) {
+    return {
+      ok: false,
+      reason: 'other_version',
+      version: embeddedJvm.find((v) => v !== '21'),
+    };
+  }
+
   if (JVM_TARGET_EXACT_21_RES.some((re) => re.test(expr))) {
     return { ok: true, version: '21' };
+  }
+
+  if (embeddedJvm.length > 0) {
+    return { ok: false, reason: 'unverified' };
   }
 
   const quoted = expr.match(/^['"](\d+)['"]$/);
@@ -356,9 +518,7 @@ export function collectCompatibilityWrites(stripped, label) {
   /** @type {{ index: number, expression: string }[]} */
   const writes = [];
 
-  for (const match of stripped.matchAll(createIdentifierAssignmentRe(label))) {
-    writes.push({ index: match.index, expression: normalizeCompatAssignmentValue(match[1]) });
-  }
+  writes.push(...collectIdentifierAssignmentWrites(stripped, label));
   writes.push(...collectPropertySetWrites(stripped, label));
   writes.push(...collectPropertyMethodCallWrites(stripped, label));
 
@@ -457,9 +617,25 @@ export function validateJvmToolchainCallArgument(callBody) {
  */
 export function validateJavaLanguageVersionExpression(expression) {
   const expr = normalizeExpression(expression);
+  const embedded = [...expr.matchAll(/JavaLanguageVersion\.of\s*\(\s*(\d+)\s*\)/g)].map(
+    (match) => match[1],
+  );
+  if (embedded.some((version) => version !== '21')) {
+    return {
+      ok: false,
+      reason: 'other_version',
+      version: embedded.find((v) => v !== '21'),
+    };
+  }
+
   if (JAVA_LANGUAGE_VERSION_EXACT_21_RE.test(expr)) {
     return { ok: true, version: '21' };
   }
+
+  if (embedded.length > 0) {
+    return { ok: false, reason: 'unverified' };
+  }
+
   const other = expr.match(JAVA_LANGUAGE_VERSION_EXACT_OTHER_RE);
   if (other) {
     return { ok: false, reason: 'other_version', version: other[1] };
@@ -473,10 +649,7 @@ export function validateJavaLanguageVersionExpression(expression) {
  */
 export function collectLanguageVersionWrites(blockBody) {
   const writes = [
-    ...blockBody.matchAll(createIdentifierAssignmentRe('languageVersion')).map((match) => ({
-      index: match.index,
-      expression: normalizeExpression(match[1]),
-    })),
+    ...collectIdentifierAssignmentWrites(blockBody, 'languageVersion'),
     ...collectPropertySetWrites(blockBody, 'languageVersion'),
   ];
 
@@ -618,9 +791,7 @@ export function collectJvmTargetWrites(stripped) {
   /** @type {{ index: number, expression: string }[]} */
   const writes = [];
 
-  for (const match of stripped.matchAll(createIdentifierAssignmentRe('jvmTarget'))) {
-    writes.push({ index: match.index, expression: normalizeExpression(match[1]) });
-  }
+  writes.push(...collectIdentifierAssignmentWrites(stripped, 'jvmTarget'));
   writes.push(...collectPropertySetWrites(stripped, 'jvmTarget'));
   writes.push(...collectPropertyMethodCallWrites(stripped, 'jvmTarget'));
 

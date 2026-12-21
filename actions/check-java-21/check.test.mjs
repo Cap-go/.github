@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { checkGradleFile, validateGradleContent } from './check.mjs';
+import {
+  checkGradleFile,
+  collectIdentifierAssignmentWrites,
+  validateGradleContent,
+} from './check.mjs';
 
 const JAVA_21_COMPILE = `
 android {
@@ -14,6 +18,96 @@ android {
   }
 }
 `;
+
+describe('multiline assignment rhs extraction', () => {
+  const compileBlock = (body) => `
+android {
+  compileOptions {
+${body}
+  }
+}
+`;
+
+  it('fails sourceCompatibility with multiline .let override to VERSION_17', () => {
+    const content = compileBlock(`    sourceCompatibility = JavaVersion.VERSION_21
+      .let { JavaVersion.VERSION_17 }
+    targetCompatibility = JavaVersion.VERSION_21`);
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes multiline languageVersion JavaLanguageVersion.of with 21 on next line', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+kotlin {
+  jvmToolchain {
+    languageVersion = JavaLanguageVersion.of(
+      21
+    )
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = '21'
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('fails multiline jvmTarget .let override to JVM_17', () => {
+    const content = `
+plugins {
+  id 'kotlin-android'
+}
+android {
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_21
+    targetCompatibility JavaVersion.VERSION_21
+  }
+}
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+  kotlinOptions {
+    jvmTarget = JvmTarget.JVM_21
+      .let { JvmTarget.JVM_17 }
+  }
+}
+`;
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('fails multiline sourceCompatibility Elvis override to VERSION_17', () => {
+    const content = compileBlock(`    sourceCompatibility = JavaVersion.VERSION_21
+      ?: JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_21`);
+    assert.equal(validateGradleContent(content).ok, false);
+  });
+
+  it('passes multiline sourceCompatibility equals on next line', () => {
+    const content = compileBlock(`    sourceCompatibility =
+      JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21`);
+    assert.equal(validateGradleContent(content).ok, true);
+  });
+
+  it('keeps consecutive assignment lines separate', () => {
+    const stripped = `sourceCompatibility = JavaVersion.VERSION_21
+targetCompatibility = JavaVersion.VERSION_21`;
+    const sourceWrites = collectIdentifierAssignmentWrites(stripped, 'sourceCompatibility');
+    const targetWrites = collectIdentifierAssignmentWrites(stripped, 'targetCompatibility');
+    assert.equal(sourceWrites.length, 1);
+    assert.equal(targetWrites.length, 1);
+    assert.equal(sourceWrites[0].expression, 'JavaVersion.VERSION_21');
+    assert.equal(targetWrites[0].expression, 'JavaVersion.VERSION_21');
+  });
+});
 
 describe('validateGradleContent', () => {
   it('passes valid Java-only build.gradle with JavaVersion.VERSION_21', () => {
