@@ -106,9 +106,14 @@ gradle.rootProject { rootProj ->
                 def hasKotlin = proj.plugins.hasPlugin("org.jetbrains.kotlin.android") ||
                     proj.plugins.hasPlugin("kotlin-android") ||
                     proj.extensions.findByName("kotlin") != null
+                // Walk the type hierarchy so KotlinCompile subclasses (e.g. KaptGenerateStubsTask) are included.
                 def kotlinTasks = proj.tasks.findAll { task ->
-                    def name = task.class.name
-                    (name.contains("KotlinCompile") || name.contains("KotlinJvmCompile")) && !name.contains("KotlinCompileCommon")
+                    def names = []
+                    for (def c = task.class; c != null; c = c.superclass) {
+                        names << c.simpleName.replace("_Decorated", "")
+                        c.interfaces.each { names << it.simpleName }
+                    }
+                    (names.contains("KotlinCompile") || names.contains("KotlinJvmCompile")) && !names.contains("KotlinCompileCommon")
                 }
 
                 if (hasKotlin && kotlinTasks.isEmpty()) {
