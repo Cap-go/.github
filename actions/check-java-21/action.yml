@@ -56,9 +56,11 @@ runs:
           GRADLE_ROOT="$(cd "$GRADLE_ROOT" && pwd)"
         fi
         echo "gradle_root=$GRADLE_ROOT" >> "$GITHUB_OUTPUT"
+        GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        echo "gradle_user_home=$GRADLE_USER_HOME" >> "$GITHUB_OUTPUT"
         hash_input="$(mktemp)"
         {
-          find "$GRADLE_ROOT" \( -name '*.gradle' -o -name '*.gradle.kts' \) -type f -print
+          find "$GRADLE_ROOT" \( -name '*.gradle' -o -name '*.gradle.kts' -o -name 'gradle.properties' -o -name '*.lockfile' \) -type f -print
           if [ -f "$GRADLE_ROOT/gradle/wrapper/gradle-wrapper.properties" ]; then
             echo "$GRADLE_ROOT/gradle/wrapper/gradle-wrapper.properties"
           fi
@@ -70,7 +72,11 @@ runs:
           echo "Error: no Gradle files found under $GRADLE_ROOT for cache key" >&2
           exit 1
         fi
-        content_hash="$(while IFS= read -r file; do sha256sum "$file"; done < "$hash_input" | sha256sum | awk '{print $1}')"
+        hash_cmd=(sha256sum)
+        if ! command -v sha256sum >/dev/null 2>&1; then
+          hash_cmd=(shasum -a 256)
+        fi
+        content_hash="$(while IFS= read -r file; do "${hash_cmd[@]}" "$file"; done < "$hash_input" | "${hash_cmd[@]}" | awk '{print $1}')"
         echo "cache_key=${RUNNER_OS}-gradle-${content_hash}" >> "$GITHUB_OUTPUT"
         rm -f "$hash_input"
 
@@ -78,8 +84,8 @@ runs:
       uses: actions/cache@v6
       with:
         path: |
-          ~/.gradle/caches
-          ~/.gradle/wrapper
+          ${{ steps.capgo-gradle.outputs.gradle_user_home }}/caches
+          ${{ steps.capgo-gradle.outputs.gradle_user_home }}/wrapper
         key: ${{ steps.capgo-gradle.outputs.cache_key }}
         restore-keys: |
           ${{ runner.os }}-gradle-
@@ -115,7 +121,7 @@ runs:
         trap 'rm -f "$LOG"' EXIT
         bases=(30 90 180)
         for attempt in 1 2 3 4; do
-          if "${GRADLE_CMD[@]}" --no-daemon --no-configure-on-demand --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} help 2>&1 | tee "$LOG"; then
+          if "${GRADLE_CMD[@]}" --no-daemon --no-configure-on-demand --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21 2>&1 | tee "$LOG"; then
             exit 0
           fi
           if [ "$attempt" -lt 4 ] && grep -Eq 'status code 429|Too Many Requests|Received status code 5[0-9][0-9]|Read timed out|Connect timed out|Connection reset' "$LOG"; then
