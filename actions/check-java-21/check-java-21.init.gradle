@@ -1,0 +1,156 @@
+import org.gradle.api.GradleException
+import org.gradle.api.JavaVersion
+import org.gradle.api.tasks.compile.JavaCompile
+
+gradle.rootProject { rootProj ->
+    rootProj.tasks.register("capgoCheckJava21") {
+        group = "verification"
+        description = "Verifies Android compileOptions, JavaCompile tasks, toolchains, and Kotlin jvmTarget use Java 21."
+        notCompatibleWithConfigurationCache("Inspects resolved Gradle project extensions and compile tasks.")
+
+        doLast {
+            def errors = []
+            def runnerMajor = JavaVersion.current().majorVersion.toInteger()
+
+            def isJava21Version = { value ->
+                if (value == null) {
+                    return false
+                }
+                try {
+                    return JavaVersion.toVersion(value) == JavaVersion.VERSION_21
+                } catch (Exception ignored) {
+                    return false
+                }
+            }
+
+            def targetBuildFileProp = rootProj.findProperty("capgoJava21TargetBuildFile")?.toString()
+            def targetProjects = []
+            if (targetBuildFileProp) {
+                def targetFile = new File(targetBuildFileProp).canonicalFile
+                def matched = rootProj.allprojects.find { it.buildFile.canonicalFile == targetFile }
+                if (matched == null) {
+                    throw new GradleException("Java 21 check failed: no Gradle project matched build file ${targetFile}")
+                }
+                targetProjects = [matched]
+            } else {
+                targetProjects = rootProj.allprojects.findAll { it.extensions.findByName("android") != null }
+                if (targetProjects.isEmpty()) {
+                    throw new GradleException("Java 21 check failed: no Android project found under ${rootProj.projectDir}")
+                }
+            }
+
+            targetProjects.each { proj ->
+                def prefix = "${proj.path} (${proj.buildFile.name})"
+                def androidExt = proj.extensions.findByName("android")
+                if (androidExt == null) {
+                    errors << "${prefix}: no Android extension found"
+                } else {
+                    def compileOptions = androidExt.compileOptions
+                    if (compileOptions.sourceCompatibility != JavaVersion.VERSION_21) {
+                        errors << "${prefix}: android.compileOptions.sourceCompatibility is ${compileOptions.sourceCompatibility} (expected VERSION_21)"
+                    }
+                    if (compileOptions.targetCompatibility != JavaVersion.VERSION_21) {
+                        errors << "${prefix}: android.compileOptions.targetCompatibility is ${compileOptions.targetCompatibility} (expected VERSION_21)"
+                    }
+                }
+
+                def javaExt = proj.extensions.findByName("java")
+                if (javaExt != null && javaExt.toolchain?.languageVersion?.isPresent()) {
+                    def jdkVersion = javaExt.toolchain.languageVersion.get().asInt()
+                    if (jdkVersion != 21) {
+                        errors << "${prefix}: java.toolchain.languageVersion is ${jdkVersion} (expected 21)"
+                    }
+                }
+
+                def kotlinExt = proj.extensions.findByName("kotlin")
+                if (kotlinExt != null) {
+                    def kotlinToolchainSpec = null
+                    if (kotlinExt.hasProperty("toolchain") && kotlinExt.toolchain != null) {
+                        kotlinToolchainSpec = kotlinExt.toolchain
+                    } else if (kotlinExt.hasProperty("javaToolchainSpec") && kotlinExt.javaToolchainSpec != null) {
+                        kotlinToolchainSpec = kotlinExt.javaToolchainSpec
+                    }
+                    if (kotlinToolchainSpec != null && kotlinToolchainSpec.hasProperty("languageVersion") && kotlinToolchainSpec.languageVersion?.isPresent()) {
+                        def kotlinJdkVersion = kotlinToolchainSpec.languageVersion.get().asInt()
+                        if (kotlinJdkVersion != 21) {
+                            errors << "${prefix}: kotlin jvmToolchain languageVersion is ${kotlinJdkVersion} (expected 21)"
+                        }
+                    }
+                }
+
+                proj.tasks.withType(JavaCompile).each { task ->
+                    if (!isJava21Version(task.sourceCompatibility)) {
+                        errors << "${task.path}: sourceCompatibility is ${task.sourceCompatibility} (expected 21)"
+                    }
+                    if (!isJava21Version(task.targetCompatibility)) {
+                        errors << "${task.path}: targetCompatibility is ${task.targetCompatibility} (expected 21)"
+                    }
+                    if (task.options?.release?.isPresent()) {
+                        def releaseVersion = task.options.release.get()
+                        if (releaseVersion != 21) {
+                            errors << "${task.path}: options.release is ${releaseVersion} (expected 21)"
+                        }
+                    }
+                    if (task.javaCompiler?.isPresent()) {
+                        try {
+                            def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
+                            if (compilerVersion != 21 && (compilerVersion < 21 || compilerVersion != runnerMajor)) {
+                                errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} (expected 21)"
+                            }
+                        } catch (Exception e) {
+                            errors << "${task.path}: javaCompiler could not be resolved (${e.class.simpleName}: ${e.message})"
+                        }
+                    }
+                }
+
+                def hasKotlin = proj.plugins.hasPlugin("org.jetbrains.kotlin.android") ||
+                    proj.plugins.hasPlugin("kotlin-android") ||
+                    proj.extensions.findByName("kotlin") != null
+                // Walk the type hierarchy so KotlinCompile subclasses (e.g. KaptGenerateStubsTask) are included.
+                def kotlinTasks = proj.tasks.findAll { task ->
+                    def names = []
+                    for (def c = task.class; c != null; c = c.superclass) {
+                        names << c.simpleName.replace("_Decorated", "")
+                        c.interfaces.each { names << it.simpleName }
+                    }
+                    (names.contains("KotlinCompile") || names.contains("KotlinJvmCompile")) && !names.contains("KotlinCompileCommon")
+                }
+
+                if (hasKotlin && kotlinTasks.isEmpty()) {
+                    errors << "${prefix}: Kotlin is configured but no Kotlin compile tasks were found to verify jvmTarget 21"
+                }
+
+                kotlinTasks.each { task ->
+                    def target = null
+                    if (task.hasProperty("compilerOptions") &&
+                        task.compilerOptions != null &&
+                        task.compilerOptions.hasProperty("jvmTarget") &&
+                        task.compilerOptions.jvmTarget?.isPresent()) {
+                        target = task.compilerOptions.jvmTarget.get().target
+                    } else if (task.hasProperty("kotlinOptions") &&
+                        task.kotlinOptions != null &&
+                        task.kotlinOptions.hasProperty("jvmTarget")) {
+                        target = task.kotlinOptions.jvmTarget?.toString()
+                    }
+                    if (target != "21") {
+                        errors << "${task.path}: Kotlin jvmTarget is ${target} (expected 21)"
+                    }
+                    if (task.hasProperty("kotlinJavaToolchain") &&
+                        task.kotlinJavaToolchain != null &&
+                        task.kotlinJavaToolchain.hasProperty("javaVersion") &&
+                        task.kotlinJavaToolchain.javaVersion?.isPresent()) {
+                        def ktJdk = JavaVersion.toVersion(task.kotlinJavaToolchain.javaVersion.get()).majorVersion.toInteger()
+                        if (ktJdk != 21 && (ktJdk < 21 || ktJdk != runnerMajor)) {
+                            errors << "${task.path}: Kotlin kotlinJavaToolchain javaVersion is ${ktJdk} (expected 21)"
+                        }
+                    }
+                }
+            }
+
+            if (!errors.isEmpty()) {
+                throw new GradleException("Java 21 check failed:\n  - " + errors.join("\n  - "))
+            }
+            println("Java 21 check passed for ${targetProjects.collect { it.path }.join(', ')}")
+        }
+    }
+}
