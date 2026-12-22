@@ -2,7 +2,15 @@ import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
 import org.gradle.api.tasks.compile.JavaCompile
 
+if (gradle.parent != null) {
+    return
+}
+
 gradle.rootProject { rootProj ->
+    if (rootProj.projectDir.name == 'buildSrc') {
+        return
+    }
+
     rootProj.tasks.register("capgoCheckJava21") {
         group = "verification"
         description = "Verifies Android compileOptions, JavaCompile tasks, toolchains, and Kotlin jvmTarget use Java 21."
@@ -106,7 +114,6 @@ gradle.rootProject { rootProj ->
                 def hasKotlin = proj.plugins.hasPlugin("org.jetbrains.kotlin.android") ||
                     proj.plugins.hasPlugin("kotlin-android") ||
                     proj.extensions.findByName("kotlin") != null
-                // Walk the type hierarchy so KotlinCompile subclasses (e.g. KaptGenerateStubsTask) are included.
                 def kotlinTasks = proj.tasks.findAll { task ->
                     def names = []
                     for (def c = task.class; c != null; c = c.superclass) {
