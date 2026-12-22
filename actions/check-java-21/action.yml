@@ -20,25 +20,21 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Validate Java 21 via Gradle init script
+    - id: capgo-gradle
+      name: Resolve Gradle root and cache key
       shell: bash
       env:
-        ACTION_PATH: ${{ github.action_path }}
         INPUT_ANDROID_DIR: ${{ inputs.android-dir }}
         INPUT_GRADLE_PATH: ${{ inputs.gradle-path }}
       run: |
         set -euo pipefail
         WORKSPACE_ROOT="$(pwd)"
-        INIT_SCRIPT="$(cd "$ACTION_PATH" && pwd)/check-java-21.init.gradle"
-        EXTRA_ARGS=()
         if [ -n "$INPUT_GRADLE_PATH" ]; then
           if [ ! -f "$INPUT_GRADLE_PATH" ]; then
             echo "Error: Gradle build file not found: $INPUT_GRADLE_PATH" >&2
             exit 1
           fi
           TARGET_DIR="$(cd "$(dirname "$INPUT_GRADLE_PATH")" && pwd)"
-          TARGET_FILE="$TARGET_DIR/$(basename "$INPUT_GRADLE_PATH")"
-          EXTRA_ARGS+=("-PcapgoJava21TargetBuildFile=$TARGET_FILE")
           SEARCH_DIR="$TARGET_DIR"
           GRADLE_ROOT="$TARGET_DIR"
           while true; do
@@ -57,6 +53,51 @@ runs:
             echo "Error: Android Gradle directory not found: $GRADLE_ROOT" >&2
             exit 1
           fi
+          GRADLE_ROOT="$(cd "$GRADLE_ROOT" && pwd)"
+        fi
+        echo "gradle_root=$GRADLE_ROOT" >> "$GITHUB_OUTPUT"
+        hash_input="$(mktemp)"
+        {
+          find "$GRADLE_ROOT" \( -name '*.gradle' -o -name '*.gradle.kts' \) -type f -print
+          if [ -f "$GRADLE_ROOT/gradle/wrapper/gradle-wrapper.properties" ]; then
+            echo "$GRADLE_ROOT/gradle/wrapper/gradle-wrapper.properties"
+          fi
+          if [ -f "$GRADLE_ROOT/gradle/libs.versions.toml" ]; then
+            echo "$GRADLE_ROOT/gradle/libs.versions.toml"
+          fi
+        } | LC_ALL=C sort -u > "$hash_input"
+        if [ ! -s "$hash_input" ]; then
+          echo "Error: no Gradle files found under $GRADLE_ROOT for cache key" >&2
+          exit 1
+        fi
+        content_hash="$(while IFS= read -r file; do sha256sum "$file"; done < "$hash_input" | sha256sum | awk '{print $1}')"
+        echo "cache_key=${RUNNER_OS}-gradle-${content_hash}" >> "$GITHUB_OUTPUT"
+        rm -f "$hash_input"
+
+    - name: Cache Gradle
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: ${{ steps.capgo-gradle.outputs.cache_key }}
+        restore-keys: |
+          ${{ runner.os }}-gradle-
+
+    - name: Validate Java 21 via Gradle init script
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GRADLE_ROOT: ${{ steps.capgo-gradle.outputs.gradle_root }}
+        INPUT_GRADLE_PATH: ${{ inputs.gradle-path }}
+      run: |
+        set -euo pipefail
+        INIT_SCRIPT="$(cd "$ACTION_PATH" && pwd)/check-java-21.init.gradle"
+        EXTRA_ARGS=()
+        if [ -n "$INPUT_GRADLE_PATH" ]; then
+          TARGET_DIR="$(cd "$(dirname "$INPUT_GRADLE_PATH")" && pwd)"
+          TARGET_FILE="$TARGET_DIR/$(basename "$INPUT_GRADLE_PATH")"
+          EXTRA_ARGS+=("-PcapgoJava21TargetBuildFile=$TARGET_FILE")
         fi
         cd "$GRADLE_ROOT"
         if [ -x "./gradlew" ]; then
@@ -74,7 +115,7 @@ runs:
         trap 'rm -f "$LOG"' EXIT
         bases=(30 90 180)
         for attempt in 1 2 3 4; do
-          if "${GRADLE_CMD[@]}" --no-daemon --no-configure-on-demand --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21 2>&1 | tee "$LOG"; then
+          if "${GRADLE_CMD[@]}" --no-daemon --no-configure-on-demand --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} help 2>&1 | tee "$LOG"; then
             exit 0
           fi
           if [ "$attempt" -lt 4 ] && grep -Eq 'status code 429|Too Many Requests|Received status code 5[0-9][0-9]|Read timed out|Connect timed out|Connection reset' "$LOG"; then
