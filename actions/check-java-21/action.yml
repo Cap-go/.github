@@ -60,12 +60,25 @@ runs:
         fi
         cd "$GRADLE_ROOT"
         if [ -x "./gradlew" ]; then
-          ./gradlew --no-daemon --no-configure-on-demand --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21
+          GRADLE_CMD=(./gradlew)
         elif [ -f "./gradlew" ]; then
-          bash ./gradlew --no-daemon --no-configure-on-demand --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21
+          GRADLE_CMD=(bash ./gradlew)
         elif command -v gradle >/dev/null 2>&1; then
-          gradle --no-daemon --no-configure-on-demand --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21
+          GRADLE_CMD=(gradle)
         else
           echo "Error: neither $GRADLE_ROOT/gradlew nor gradle found on PATH" >&2
           exit 1
         fi
+        # Retry only on transient repository errors (e.g. Maven Central HTTP 429); real Java 21 failures fail at once.
+        LOG="$(mktemp)"
+        for attempt in 1 2 3; do
+          if "${GRADLE_CMD[@]}" --no-daemon --no-configure-on-demand --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21 2>&1 | tee "$LOG"; then
+            exit 0
+          fi
+          if [ "$attempt" -lt 3 ] && grep -Eq 'status code 429|Too Many Requests|Received status code 5[0-9][0-9]|Could not GET|Read timed out|Connection reset' "$LOG"; then
+            echo "Transient repository error, retrying in $((attempt * 30))s (attempt $attempt of 3)" >&2
+            sleep $((attempt * 30))
+            continue
+          fi
+          exit 1
+        done
