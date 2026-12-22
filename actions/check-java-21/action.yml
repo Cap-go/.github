@@ -84,7 +84,7 @@ runs:
       uses: actions/cache@v6
       with:
         path: |
-          ${{ steps.capgo-gradle.outputs.gradle_user_home }}/caches
+          ${{ steps.capgo-gradle.outputs.gradle_user_home }}/caches/modules-2
           ${{ steps.capgo-gradle.outputs.gradle_user_home }}/wrapper
         key: ${{ steps.capgo-gradle.outputs.cache_key }}
         restore-keys: |
