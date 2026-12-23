@@ -1,7 +1,0 @@
-rootProject.name = 'check-java-21-tests'
-
-include 'java-implicit'
-include 'java-explicit-non21'
-include 'kotlin-implicit'
-include 'kotlin-explicit-non21'
-include 'kotlin-kapt-stubs-non21'

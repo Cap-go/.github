@@ -8,20 +8,36 @@ FAKE="$TEST_DIR/fake-android.init.gradle"
 
 cd "$TEST_DIR"
 
+transient_repo_error() {
+  grep -Eq 'status code 429|Too Many Requests|Received status code 5[0-9][0-9]|Read timed out|Connect timed out|Connection reset' "$1"
+}
+
 run_case() {
   local expect="$1"
   local fixture="$2"
-  local build_file="$TEST_DIR/$fixture/build.gradle"
+  local project_dir="$TEST_DIR/$fixture"
+  local build_file="$project_dir/build.gradle"
   local log
   log="$(mktemp)"
-  set +e
-  ./gradlew --no-daemon --no-configure-on-demand \
-    --init-script "$FAKE" \
-    --init-script "$INIT" \
-    -PcapgoJava21TargetBuildFile="$build_file" \
-    :capgoCheckJava21 >"$log" 2>&1
-  local status=$?
-  set -e
+  local attempt
+  local status=1
+  for attempt in 1 2 3 4; do
+    set +e
+    ./gradlew --no-daemon --no-configure-on-demand \
+      -p "$project_dir" \
+      --init-script "$FAKE" \
+      --init-script "$INIT" \
+      -PcapgoJava21TargetBuildFile="$build_file" \
+      :capgoCheckJava21 >"$log" 2>&1
+    status=$?
+    set -e
+    if [ "$status" -eq 0 ] || ! transient_repo_error "$log" || [ "$attempt" -eq 4 ]; then
+      break
+    fi
+    local sleep_sec=$((20 + RANDOM % 30))
+    echo "Transient repository error in $fixture, retrying in ${sleep_sec}s (attempt $attempt of 4)" >&2
+    sleep "$sleep_sec"
+  done
   if [ "$expect" = pass ] && [ "$status" -eq 0 ]; then
     :
   elif [ "$expect" = fail ] && [ "$status" -ne 0 ] && grep -q 'Java 21 check failed' "$log"; then
