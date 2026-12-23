@@ -18,8 +18,6 @@ permissions:
 jobs:
   test-init-script:
     runs-on: ubuntu-latest
-    env:
-      GRADLE_USER_HOME: ${{ runner.temp }}/check-java-21-gradle
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,6 +26,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Prepare shared Gradle user home
+        shell: bash
+        run: echo "GRADLE_USER_HOME=${RUNNER_TEMP}/check-java-21-gradle" >> "$GITHUB_ENV"
       - name: Resolve Gradle cache key for test fixtures
         id: capgo-test-gradle
         shell: bash
@@ -36,9 +37,8 @@ jobs:
           TEST_ROOT="$GITHUB_WORKSPACE/actions/check-java-21/test"
           mkdir -p "$GRADLE_USER_HOME"
           hash_input="$(mktemp)"
-          {
-            find "$TEST_ROOT" \( -name 'build.gradle' -o -name 'settings.gradle' -o -name 'gradle-wrapper.properties' \) -type f -print
-          } | LC_ALL=C sort -u > "$hash_input"
+          find "$TEST_ROOT" \( -name 'build.gradle' -o -name 'settings.gradle' -o -name 'gradle-wrapper.properties' \) -type f -print \
+            | LC_ALL=C sort -u > "$hash_input"
           hash_cmd=(sha256sum)
           if ! command -v sha256sum >/dev/null 2>&1; then
             hash_cmd=(shasum -a 256)
@@ -50,8 +50,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
-            ${{ env.GRADLE_USER_HOME }}/wrapper
+            ${{ runner.temp }}/check-java-21-gradle/caches/modules-2
+            ${{ runner.temp }}/check-java-21-gradle/wrapper
           key: ${{ steps.capgo-test-gradle.outputs.cache_key }}
           restore-keys: |
             ${{ runner.os }}-check-java-21-test-
