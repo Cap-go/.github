@@ -18,7 +18,6 @@ gradle.rootProject { rootProj ->
 
         doLast {
             def errors = []
-            def runnerMajor = JavaVersion.current().majorVersion.toInteger()
 
             def isJava21Version = { value ->
                 if (value == null) {
@@ -29,6 +28,39 @@ gradle.rootProject { rootProj ->
                 } catch (Exception ignored) {
                     return false
                 }
+            }
+
+            def hasExplicitPropertyValue = { prop ->
+                if (prop == null) {
+                    return false
+                }
+                if (prop.metaClass.respondsTo(prop, 'getExplicitValue')) {
+                    try {
+                        if (prop.getExplicitValue() != null) {
+                            return true
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    def valueField = Class.forName('org.gradle.api.internal.provider.AbstractProperty').getDeclaredField('value')
+                    valueField.accessible = true
+                    def mapping = valueField.get(prop)?.toString() ?: ''
+                    return mapping.contains('with side effect')
+                } catch (Exception ignored) {
+                    return false
+                }
+            }
+
+            def kotlinProvidedJvmProperty = { kotlinJavaToolchain ->
+                if (kotlinJavaToolchain == null) {
+                    return null
+                }
+                def method = kotlinJavaToolchain.class.methods.find { it.parameterCount == 0 && it.name == 'getProvidedJvm$kotlin_gradle_plugin_common' }
+                if (method == null) {
+                    method = kotlinJavaToolchain.class.methods.find { it.parameterCount == 0 && it.name.contains('ProvidedJvm') }
+                }
+                return method?.invoke(kotlinJavaToolchain)
             }
 
             def targetBuildFileProp = rootProj.findProperty("capgoJava21TargetBuildFile")?.toString()
@@ -99,14 +131,21 @@ gradle.rootProject { rootProj ->
                             errors << "${task.path}: options.release is ${releaseVersion} (expected 21)"
                         }
                     }
-                    if (task.javaCompiler?.isPresent()) {
+                    if (task.javaCompiler != null) {
                         try {
-                            def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
-                            if (compilerVersion != 21 && (compilerVersion < 21 || compilerVersion != runnerMajor)) {
-                                errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} (expected 21)"
+                            if (task.javaCompiler.present) {
+                                def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
+                                if (compilerVersion != 21) {
+                                    def explicitCompiler = hasExplicitPropertyValue(task.javaCompiler)
+                                    if (compilerVersion < 21 || explicitCompiler) {
+                                        errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} (expected 21)"
+                                    }
+                                }
                             }
                         } catch (Exception e) {
-                            errors << "${task.path}: javaCompiler could not be resolved (${e.class.simpleName}: ${e.message})"
+                            if (hasExplicitPropertyValue(task.javaCompiler)) {
+                                errors << "${task.path}: javaCompiler could not be resolved (${e.class.simpleName}: ${e.message})"
+                            }
                         }
                     }
                 }
@@ -142,13 +181,28 @@ gradle.rootProject { rootProj ->
                     if (target != "21") {
                         errors << "${task.path}: Kotlin jvmTarget is ${target} (expected 21)"
                     }
-                    if (task.hasProperty("kotlinJavaToolchain") &&
-                        task.kotlinJavaToolchain != null &&
-                        task.kotlinJavaToolchain.hasProperty("javaVersion") &&
-                        task.kotlinJavaToolchain.javaVersion?.isPresent()) {
-                        def ktJdk = JavaVersion.toVersion(task.kotlinJavaToolchain.javaVersion.get()).majorVersion.toInteger()
-                        if (ktJdk != 21 && (ktJdk < 21 || ktJdk != runnerMajor)) {
-                            errors << "${task.path}: Kotlin kotlinJavaToolchain javaVersion is ${ktJdk} (expected 21)"
+                    if (task.hasProperty("kotlinJavaToolchain") && task.kotlinJavaToolchain != null) {
+                        def explicitKtToolchain = false
+                        def providedJvm = kotlinProvidedJvmProperty(task.kotlinJavaToolchain)
+                        if (providedJvm != null && providedJvm.metaClass.respondsTo(providedJvm, 'getExplicitValue')) {
+                            try {
+                                explicitKtToolchain = providedJvm.getExplicitValue() != null
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        if (task.kotlinJavaToolchain.hasProperty("javaVersion")) {
+                            try {
+                                if (task.kotlinJavaToolchain.javaVersion?.present) {
+                                    def ktJdk = JavaVersion.toVersion(task.kotlinJavaToolchain.javaVersion.get()).majorVersion.toInteger()
+                                    if (ktJdk != 21 && (ktJdk < 21 || explicitKtToolchain)) {
+                                        errors << "${task.path}: Kotlin kotlinJavaToolchain javaVersion is ${ktJdk} (expected 21)"
+                                    }
+                                }
+                            } catch (Exception e) {
+                                if (explicitKtToolchain) {
+                                    errors << "${task.path}: Kotlin kotlinJavaToolchain could not be resolved (${e.class.simpleName}: ${e.message})"
+                                }
+                            }
                         }
                     }
                 }

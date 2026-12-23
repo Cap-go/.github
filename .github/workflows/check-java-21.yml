@@ -1,0 +1,25 @@
+name: check-java-21
+
+on:
+  pull_request:
+    paths:
+      - 'actions/check-java-21/**'
+      - '.github/workflows/check-java-21.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'actions/check-java-21/**'
+      - '.github/workflows/check-java-21.yml'
+
+jobs:
+  test-init-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run check-java-21 init script tests
+        run: ./actions/check-java-21/test/run-tests.sh
