@@ -1,0 +1,19 @@
+name: check-java-21
+
+on:
+  pull_request:
+    paths:
+      - 'actions/check-java-21/**'
+  push:
+    branches:
+      - main
+    paths:
+      - 'actions/check-java-21/**'
+
+jobs:
+  test-retry-backoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test retry backoff
+        run: bash actions/check-java-21/test-retry-backoff.sh

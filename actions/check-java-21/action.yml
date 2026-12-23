@@ -117,17 +117,23 @@ runs:
           exit 1
         fi
         # Retry only on transient repository errors (e.g. Maven Central HTTP 429); real Java 21 failures fail at once.
+        # Total retry sleep is capped (see retry-backoff.sh) so check-java-21 fits build_android timeout-minutes: 10.
         LOG="$(mktemp)"
         trap 'rm -f "$LOG"' EXIT
-        bases=(30 90 180)
-        for attempt in 1 2 3 4; do
+        # shellcheck source=retry-backoff.sh
+        source "$(cd "$ACTION_PATH" && pwd)/retry-backoff.sh"
+        sleep_total_sec=0
+        for attempt in $(seq 1 "$CAPGO_CHECK_JAVA21_RETRY_MAX_ATTEMPTS"); do
           if "${GRADLE_CMD[@]}" --no-daemon --no-configure-on-demand --init-script "$INIT_SCRIPT" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} :capgoCheckJava21 2>&1 | tee "$LOG"; then
             exit 0
           fi
-          if [ "$attempt" -lt 4 ] && grep -Eq 'status code 429|Too Many Requests|Received status code 5[0-9][0-9]|Read timed out|Connect timed out|Connection reset' "$LOG"; then
-            sleep_sec=$((${bases[$((attempt - 1))]} + RANDOM % 30))
-            echo "Transient repository error, retrying in ${sleep_sec}s (attempt $attempt of 4)" >&2
-            sleep "$sleep_sec"
+          if [ "$attempt" -lt "$CAPGO_CHECK_JAVA21_RETRY_MAX_ATTEMPTS" ] && grep -Eq "$capgo_check_java21_transient_grep_pattern" "$LOG"; then
+            sleep_sec="$(capgo_check_java21_retry_sleep_seconds "$attempt" "$sleep_total_sec")"
+            sleep_total_sec=$((sleep_total_sec + sleep_sec))
+            echo "Transient repository error, retrying in ${sleep_sec}s (attempt $attempt of $CAPGO_CHECK_JAVA21_RETRY_MAX_ATTEMPTS)" >&2
+            if [ "$sleep_sec" -gt 0 ]; then
+              sleep "$sleep_sec"
+            fi
             continue
           fi
           exit 1
