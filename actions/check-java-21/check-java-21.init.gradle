@@ -30,8 +30,38 @@ gradle.rootProject { rootProj ->
                 }
             }
 
-            def hasExplicitPropertyValue = { prop ->
+            def gradlePropertyMapping = { prop ->
                 if (prop == null) {
+                    return ''
+                }
+                try {
+                    def valueField = Class.forName('org.gradle.api.internal.provider.AbstractProperty').getDeclaredField('value')
+                    valueField.accessible = true
+                    return valueField.get(prop)?.toString() ?: ''
+                } catch (Exception ignored) {
+                    return ''
+                }
+            }
+
+            def isImplicitJavaCompileCompiler = { prop ->
+                def mapping = gradlePropertyMapping(prop)
+                if (!mapping) {
+                    return false
+                }
+                if (mapping.contains('languageVersion=unspecified')) {
+                    return true
+                }
+                if (mapping.contains('flatmap(or(provider')) {
+                    return true
+                }
+                if (mapping.contains('fixed(class org.gradle.internal.jvm.Jvm')) {
+                    return true
+                }
+                return false
+            }
+
+            def isExplicitJavaCompileCompiler = { prop ->
+                if (prop == null || isImplicitJavaCompileCompiler(prop)) {
                     return false
                 }
                 if (prop.metaClass.respondsTo(prop, 'getExplicitValue')) {
@@ -42,14 +72,8 @@ gradle.rootProject { rootProj ->
                     } catch (Exception ignored) {
                     }
                 }
-                try {
-                    def valueField = Class.forName('org.gradle.api.internal.provider.AbstractProperty').getDeclaredField('value')
-                    valueField.accessible = true
-                    def mapping = valueField.get(prop)?.toString() ?: ''
-                    return mapping.contains('with side effect')
-                } catch (Exception ignored) {
-                    return false
-                }
+                def mapping = gradlePropertyMapping(prop)
+                return mapping.contains('DefaultJavaToolchainService') && mapping.contains('with side effect')
             }
 
             def kotlinProvidedJvmProperty = { kotlinJavaToolchain ->
@@ -136,14 +160,14 @@ gradle.rootProject { rootProj ->
                             if (task.javaCompiler.present) {
                                 def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
                                 if (compilerVersion != 21) {
-                                    def explicitCompiler = hasExplicitPropertyValue(task.javaCompiler)
+                                    def explicitCompiler = isExplicitJavaCompileCompiler(task.javaCompiler)
                                     if (compilerVersion < 21 || explicitCompiler) {
                                         errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} (expected 21)"
                                     }
                                 }
                             }
                         } catch (Exception e) {
-                            if (hasExplicitPropertyValue(task.javaCompiler)) {
+                            if (isExplicitJavaCompileCompiler(task.javaCompiler)) {
                                 errors << "${task.path}: javaCompiler could not be resolved (${e.class.simpleName}: ${e.message})"
                             }
                         }
