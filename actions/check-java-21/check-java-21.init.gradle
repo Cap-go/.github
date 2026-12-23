@@ -30,50 +30,52 @@ gradle.rootProject { rootProj ->
                 }
             }
 
-            def gradlePropertyMapping = { prop ->
+            def readGradlePropertyMapping = { prop ->
                 if (prop == null) {
-                    return ''
+                    return [mapping: '', ok: true]
                 }
                 try {
                     def valueField = Class.forName('org.gradle.api.internal.provider.AbstractProperty').getDeclaredField('value')
                     valueField.accessible = true
-                    return valueField.get(prop)?.toString() ?: ''
+                    return [mapping: valueField.get(prop)?.toString() ?: '', ok: true]
                 } catch (Exception ignored) {
-                    return ''
+                    return [mapping: '', ok: false]
                 }
             }
 
-            def isImplicitJavaCompileCompiler = { prop ->
-                def mapping = gradlePropertyMapping(prop)
+            def classifyJavaCompileCompiler = { prop ->
+                if (prop == null) {
+                    return [explicit: false, inspectionOk: true]
+                }
+                def read = readGradlePropertyMapping(prop)
+                if (!read.ok) {
+                    return [explicit: null, inspectionOk: false]
+                }
+                def mapping = read.mapping
                 if (!mapping) {
-                    return false
+                    return [explicit: false, inspectionOk: true]
                 }
                 if (mapping.contains('languageVersion=unspecified')) {
-                    return true
+                    return [explicit: false, inspectionOk: true]
                 }
                 if (mapping.contains('flatmap(or(provider')) {
-                    return true
+                    return [explicit: false, inspectionOk: true]
                 }
                 if (mapping.contains('fixed(class org.gradle.internal.jvm.Jvm')) {
-                    return true
-                }
-                return false
-            }
-
-            def isExplicitJavaCompileCompiler = { prop ->
-                if (prop == null || isImplicitJavaCompileCompiler(prop)) {
-                    return false
+                    return [explicit: false, inspectionOk: true]
                 }
                 if (prop.metaClass.respondsTo(prop, 'getExplicitValue')) {
                     try {
                         if (prop.getExplicitValue() != null) {
-                            return true
+                            return [explicit: true, inspectionOk: true]
                         }
                     } catch (Exception ignored) {
                     }
                 }
-                def mapping = gradlePropertyMapping(prop)
-                return mapping.contains('DefaultJavaToolchainService') && mapping.contains('with side effect')
+                if (mapping.contains('DefaultJavaToolchainService') && mapping.contains('with side effect')) {
+                    return [explicit: true, inspectionOk: true]
+                }
+                return [explicit: false, inspectionOk: true]
             }
 
             def kotlinProvidedJvmProperty = { kotlinJavaToolchain ->
@@ -160,14 +162,17 @@ gradle.rootProject { rootProj ->
                             if (task.javaCompiler.present) {
                                 def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
                                 if (compilerVersion != 21) {
-                                    def explicitCompiler = isExplicitJavaCompileCompiler(task.javaCompiler)
-                                    if (compilerVersion < 21 || explicitCompiler) {
+                                    def compilerSelection = classifyJavaCompileCompiler(task.javaCompiler)
+                                    if (!compilerSelection.inspectionOk) {
+                                        errors << "${task.path}: javaCompiler could not be inspected for explicit selection"
+                                    } else if (compilerSelection.explicit) {
                                         errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} (expected 21)"
                                     }
                                 }
                             }
                         } catch (Exception e) {
-                            if (isExplicitJavaCompileCompiler(task.javaCompiler)) {
+                            def compilerSelection = classifyJavaCompileCompiler(task.javaCompiler)
+                            if (!compilerSelection.inspectionOk || compilerSelection.explicit) {
                                 errors << "${task.path}: javaCompiler could not be resolved (${e.class.simpleName}: ${e.message})"
                             }
                         }
