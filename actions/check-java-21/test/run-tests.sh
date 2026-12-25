@@ -15,7 +15,7 @@ if [ ! -x "$JAVA_24_HOME/bin/java" ]; then
   echo 'JDK 24 is required: set JAVA_HOME_24_X64 or JAVA_HOME_24_ARM64' >&2
   exit 1
 fi
-JAVA_24_INSTALLATIONS="$JAVA_24_HOME${JAVA_HOME:+,$JAVA_HOME}"
+JAVA_24_INSTALLATIONS="-Porg.gradle.java.installations.paths=$JAVA_24_HOME${JAVA_HOME:+,$JAVA_HOME}"
 
 cd "$TEST_DIR"
 
@@ -60,6 +60,16 @@ run_case fail kotlin-uninspectable-toolchain 'javaVersion is 22 and could not be
 run_case fail kotlin-uninspectable-toolchain 'javaVersion is 22 and could not be inspected' -PcapgoTestKotlinToolchain=22 -PcapgoTestProvidedJvm=finalized
 run_case pass kotlin-uninspectable-toolchain '' -PcapgoTestKotlinToolchain=21
 JAVA_HOME="$JAVA_24_HOME" run_case fail kotlin-explicit-non21 'kotlinJavaToolchain javaVersion is 24' \
-  -PcapgoTestKotlinToolchain=24 "-Porg.gradle.java.installations.paths=$JAVA_24_INSTALLATIONS"
+  -PcapgoTestKotlinToolchain=24 "$JAVA_24_INSTALLATIONS"
+
+# Implicit compilers may follow a newer runner; explicit ones may not, however they are assigned.
+JAVA_HOME="$JAVA_24_HOME" run_case pass java-implicit ''
+JAVA_HOME="$JAVA_24_HOME" run_case pass java-implicit '' -PcapgoTestReadCompiler=true
+run_case fail java-explicit-non21 'javaCompiler languageVersion is 24' \
+  -PcapgoTestJavaToolchain=24 -PcapgoTestConcreteCompiler=true "$JAVA_24_INSTALLATIONS"
+JAVA_HOME="$JAVA_24_HOME" run_case fail java-explicit-non21 'javaCompiler languageVersion is 24' \
+  -PcapgoTestJavaToolchain=24 "$JAVA_24_INSTALLATIONS"
+JAVA_HOME="$JAVA_24_HOME" run_case fail java-explicit-non21 'javaCompiler languageVersion is 24' \
+  -PcapgoTestJavaToolchain=24 -PcapgoTestReadCompiler=true "$JAVA_24_INSTALLATIONS"
 
 echo 'check-java-21 init script tests passed'

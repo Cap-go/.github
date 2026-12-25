@@ -6,3 +6,10 @@ java {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
 }
+
+// The Android Gradle Plugin reads javaCompiler during configuration, which finalizes it before the check runs.
+if (findProperty('capgoTestReadCompiler') == 'true') {
+    tasks.withType(JavaCompile).configureEach {
+        javaCompiler.get()
+    }
+}

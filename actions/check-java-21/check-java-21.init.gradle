@@ -30,52 +30,25 @@ gradle.rootProject { rootProj ->
                 }
             }
 
-            def readGradlePropertyMapping = { prop ->
-                if (prop == null) {
-                    return [mapping: '', ok: true]
+            // Must run before the property is read: resolving it finalizes the property and hides the explicit value.
+            def classifyExplicitValue = { prop ->
+                if (prop == null || !prop.metaClass.respondsTo(prop, 'getExplicitValue')) {
+                    return [explicit: null, inspectionOk: false]
                 }
                 try {
-                    def valueField = Class.forName('org.gradle.api.internal.provider.AbstractProperty').getDeclaredField('value')
-                    valueField.accessible = true
-                    return [mapping: valueField.get(prop)?.toString() ?: '', ok: true]
+                    return [explicit: prop.getExplicitValue() != null, inspectionOk: true]
                 } catch (Exception ignored) {
-                    return [mapping: '', ok: false]
+                    return [explicit: null, inspectionOk: false]
                 }
             }
 
-            def classifyJavaCompileCompiler = { prop ->
-                if (prop == null) {
-                    return [explicit: false, inspectionOk: true]
+            // Gradle marks the runner JDK as a fallback toolchain only when no toolchain was requested. Unlike the
+            // property state, this survives the Android Gradle Plugin reading javaCompiler during configuration.
+            def classifyResolvedCompiler = { metadata, selection ->
+                if (metadata.metaClass.respondsTo(metadata, 'isFallbackToolchain')) {
+                    return [explicit: !metadata.isFallbackToolchain(), inspectionOk: true]
                 }
-                def read = readGradlePropertyMapping(prop)
-                if (!read.ok) {
-                    return [explicit: null, inspectionOk: false]
-                }
-                def mapping = read.mapping
-                if (!mapping) {
-                    return [explicit: false, inspectionOk: true]
-                }
-                if (mapping.contains('languageVersion=unspecified')) {
-                    return [explicit: false, inspectionOk: true]
-                }
-                if (mapping.contains('flatmap(or(provider')) {
-                    return [explicit: false, inspectionOk: true]
-                }
-                if (mapping.contains('fixed(class org.gradle.internal.jvm.Jvm')) {
-                    return [explicit: false, inspectionOk: true]
-                }
-                if (prop.metaClass.respondsTo(prop, 'getExplicitValue')) {
-                    try {
-                        if (prop.getExplicitValue() != null) {
-                            return [explicit: true, inspectionOk: true]
-                        }
-                    } catch (Exception ignored) {
-                    }
-                }
-                if (mapping.contains('DefaultJavaToolchainService') && mapping.contains('with side effect')) {
-                    return [explicit: true, inspectionOk: true]
-                }
-                return [explicit: false, inspectionOk: true]
+                return selection
             }
 
             def kotlinProvidedJvmProperty = { kotlinJavaToolchain ->
@@ -91,11 +64,7 @@ gradle.rootProject { rootProj ->
 
             def classifyKotlinToolchain = { kotlinJavaToolchain ->
                 try {
-                    def providedJvm = kotlinProvidedJvmProperty(kotlinJavaToolchain)
-                    if (providedJvm == null || !providedJvm.metaClass.respondsTo(providedJvm, 'getExplicitValue')) {
-                        return [explicit: null, inspectionOk: false]
-                    }
-                    return [explicit: providedJvm.getExplicitValue() != null, inspectionOk: true]
+                    return classifyExplicitValue(kotlinProvidedJvmProperty(kotlinJavaToolchain))
                 } catch (Exception ignored) {
                     return [explicit: null, inspectionOk: false]
                 }
@@ -170,20 +139,21 @@ gradle.rootProject { rootProj ->
                         }
                     }
                     if (task.javaCompiler != null) {
+                        def compilerSelection = classifyExplicitValue(task.javaCompiler)
                         try {
                             if (task.javaCompiler.present) {
-                                def compilerVersion = task.javaCompiler.get().metadata.languageVersion.asInt()
+                                def compilerMetadata = task.javaCompiler.get().metadata
+                                def compilerVersion = compilerMetadata.languageVersion.asInt()
                                 if (compilerVersion != 21) {
-                                    def compilerSelection = classifyJavaCompileCompiler(task.javaCompiler)
-                                    if (!compilerSelection.inspectionOk) {
-                                        errors << "${task.path}: javaCompiler could not be inspected for explicit selection"
-                                    } else if (compilerSelection.explicit) {
+                                    compilerSelection = classifyResolvedCompiler(compilerMetadata, compilerSelection)
+                                    if (compilerVersion < 21 || compilerSelection.explicit) {
                                         errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} (expected 21)"
+                                    } else if (!compilerSelection.inspectionOk) {
+                                        errors << "${task.path}: javaCompiler languageVersion is ${compilerVersion} and could not be inspected for explicit selection"
                                     }
                                 }
                             }
                         } catch (Exception e) {
-                            def compilerSelection = classifyJavaCompileCompiler(task.javaCompiler)
                             if (!compilerSelection.inspectionOk || compilerSelection.explicit) {
                                 errors << "${task.path}: javaCompiler could not be resolved (${e.class.simpleName}: ${e.message})"
                             }
@@ -223,7 +193,6 @@ gradle.rootProject { rootProj ->
                         errors << "${task.path}: Kotlin jvmTarget is ${target} (expected 21)"
                     }
                     if (task.hasProperty("kotlinJavaToolchain") && task.kotlinJavaToolchain != null) {
-                        // Inspect before reading javaVersion: resolving it finalizes the property and hides the explicit value.
                         def ktSelection = classifyKotlinToolchain(task.kotlinJavaToolchain)
                         if (task.kotlinJavaToolchain.hasProperty("javaVersion")) {
                             try {
