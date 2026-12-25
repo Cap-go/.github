@@ -9,12 +9,21 @@ FAKE="$TEST_DIR/fake-android.init.gradle"
 export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$TEST_DIR/.gradle-user-home}"
 mkdir -p "$GRADLE_USER_HOME"
 
+# A runner newer than 21 is needed to prove that matching the runner JDK does not hide an explicit toolchain.
+JAVA_24_HOME="${JAVA_HOME_24_X64:-${JAVA_HOME_24_ARM64:-}}"
+if [ ! -x "$JAVA_24_HOME/bin/java" ]; then
+  echo 'JDK 24 is required: set JAVA_HOME_24_X64 or JAVA_HOME_24_ARM64' >&2
+  exit 1
+fi
+JAVA_24_INSTALLATIONS="$JAVA_24_HOME${JAVA_HOME:+,$JAVA_HOME}"
+
 cd "$TEST_DIR"
 
 run_case() {
   local expect="$1"
   local fixture="$2"
   local needle="${3:-}"
+  shift 3
   local project_dir="$TEST_DIR/$fixture"
   local build_file="$project_dir/build.gradle"
   local log
@@ -25,6 +34,7 @@ run_case() {
     --init-script "$FAKE" \
     --init-script "$INIT" \
     -PcapgoJava21TargetBuildFile="$build_file" \
+    ${@+"$@"} \
     :capgoCheckJava21 >"$log" 2>&1
   local status=$?
   set -e
@@ -46,5 +56,10 @@ run_case fail java-explicit-non21 'javaCompiler'
 run_case pass kotlin-implicit ''
 run_case fail kotlin-explicit-non21 'kotlinJavaToolchain'
 run_case fail kotlin-kapt-stubs-non21 'kaptGenerateStubsKotlin'
+run_case fail kotlin-uninspectable-toolchain 'javaVersion is 22 and could not be inspected' -PcapgoTestKotlinToolchain=22
+run_case fail kotlin-uninspectable-toolchain 'javaVersion is 22 and could not be inspected' -PcapgoTestKotlinToolchain=22 -PcapgoTestProvidedJvm=finalized
+run_case pass kotlin-uninspectable-toolchain '' -PcapgoTestKotlinToolchain=21
+JAVA_HOME="$JAVA_24_HOME" run_case fail kotlin-explicit-non21 'kotlinJavaToolchain javaVersion is 24' \
+  -PcapgoTestKotlinToolchain=24 "-Porg.gradle.java.installations.paths=$JAVA_24_INSTALLATIONS"
 
 echo 'check-java-21 init script tests passed'

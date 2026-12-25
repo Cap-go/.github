@@ -89,6 +89,18 @@ gradle.rootProject { rootProj ->
                 return method?.invoke(kotlinJavaToolchain)
             }
 
+            def classifyKotlinToolchain = { kotlinJavaToolchain ->
+                try {
+                    def providedJvm = kotlinProvidedJvmProperty(kotlinJavaToolchain)
+                    if (providedJvm == null || !providedJvm.metaClass.respondsTo(providedJvm, 'getExplicitValue')) {
+                        return [explicit: null, inspectionOk: false]
+                    }
+                    return [explicit: providedJvm.getExplicitValue() != null, inspectionOk: true]
+                } catch (Exception ignored) {
+                    return [explicit: null, inspectionOk: false]
+                }
+            }
+
             def targetBuildFileProp = rootProj.findProperty("capgoJava21TargetBuildFile")?.toString()
             def targetProjects = []
             if (targetBuildFileProp) {
@@ -211,24 +223,20 @@ gradle.rootProject { rootProj ->
                         errors << "${task.path}: Kotlin jvmTarget is ${target} (expected 21)"
                     }
                     if (task.hasProperty("kotlinJavaToolchain") && task.kotlinJavaToolchain != null) {
-                        def explicitKtToolchain = false
-                        def providedJvm = kotlinProvidedJvmProperty(task.kotlinJavaToolchain)
-                        if (providedJvm != null && providedJvm.metaClass.respondsTo(providedJvm, 'getExplicitValue')) {
-                            try {
-                                explicitKtToolchain = providedJvm.getExplicitValue() != null
-                            } catch (Exception ignored) {
-                            }
-                        }
+                        // Inspect before reading javaVersion: resolving it finalizes the property and hides the explicit value.
+                        def ktSelection = classifyKotlinToolchain(task.kotlinJavaToolchain)
                         if (task.kotlinJavaToolchain.hasProperty("javaVersion")) {
                             try {
                                 if (task.kotlinJavaToolchain.javaVersion?.present) {
                                     def ktJdk = JavaVersion.toVersion(task.kotlinJavaToolchain.javaVersion.get()).majorVersion.toInteger()
-                                    if (ktJdk != 21 && (ktJdk < 21 || explicitKtToolchain)) {
+                                    if (ktJdk != 21 && (ktJdk < 21 || ktSelection.explicit)) {
                                         errors << "${task.path}: Kotlin kotlinJavaToolchain javaVersion is ${ktJdk} (expected 21)"
+                                    } else if (ktJdk != 21 && !ktSelection.inspectionOk) {
+                                        errors << "${task.path}: Kotlin kotlinJavaToolchain javaVersion is ${ktJdk} and could not be inspected for explicit selection"
                                     }
                                 }
                             } catch (Exception e) {
-                                if (explicitKtToolchain) {
+                                if (!ktSelection.inspectionOk || ktSelection.explicit) {
                                     errors << "${task.path}: Kotlin kotlinJavaToolchain could not be resolved (${e.class.simpleName}: ${e.message})"
                                 }
                             }

@@ -25,7 +25,10 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          # The last version is the default JDK; 24 is only used through JAVA_HOME_24_X64.
+          java-version: |
+            24
+            21
       - name: Prepare shared Gradle user home
         shell: bash
         run: echo "GRADLE_USER_HOME=${RUNNER_TEMP}/check-java-21-gradle" >> "$GITHUB_ENV"

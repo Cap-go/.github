@@ -1,0 +1,37 @@
+// Stand-in for a Kotlin Gradle plugin whose provided JVM selection cannot be inspected.
+class ToolchainWithoutAccessor {
+    Provider<JavaVersion> javaVersion
+}
+
+class ToolchainWithFinalizedJvm {
+    Provider<JavaVersion> javaVersion
+    Property<String> providedJvm
+}
+
+class FakeCompilerOptions {
+    Provider<Map> jvmTarget
+}
+
+class KotlinCompile extends DefaultTask {
+    @Internal
+    FakeCompilerOptions compilerOptions
+
+    @Internal
+    Object kotlinJavaToolchain
+}
+
+def toolchainVersion = provider { JavaVersion.toVersion(findProperty('capgoTestKotlinToolchain')) }
+def fakeToolchain
+if (findProperty('capgoTestProvidedJvm') == 'finalized') {
+    def providedJvm = objects.property(String)
+    providedJvm.set('explicit')
+    providedJvm.finalizeValue()
+    fakeToolchain = new ToolchainWithFinalizedJvm(javaVersion: toolchainVersion, providedJvm: providedJvm)
+} else {
+    fakeToolchain = new ToolchainWithoutAccessor(javaVersion: toolchainVersion)
+}
+
+tasks.register('compileKotlin', KotlinCompile) {
+    compilerOptions = new FakeCompilerOptions(jvmTarget: provider { [target: '21'] })
+    kotlinJavaToolchain = fakeToolchain
+}
