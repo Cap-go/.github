@@ -63,3 +63,12 @@ jobs:
         run: ./gradlew -p kotlin-kapt-stubs-non21 --no-daemon -q help
       - name: Run check-java-21 init script tests
         run: ./actions/check-java-21/test/run-tests.sh
+
+  test-retry-backoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test retry backoff
+        run: bash actions/check-java-21/test-retry-backoff.sh
