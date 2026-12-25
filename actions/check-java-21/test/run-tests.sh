@@ -76,4 +76,9 @@ JAVA_HOME="$JAVA_24_HOME" run_case fail java-explicit-non21 'javaCompiler langua
 JAVA_HOME="$JAVA_24_HOME" run_case fail java-explicit-non21 'javaCompiler languageVersion is 24' \
   -PcapgoTestJavaToolchain=unspecified -PcapgoTestConcreteCompiler=true -PcapgoTestReadCompiler=true
 
+# An unavailable toolchain must be reported even when it was not assigned explicitly.
+run_case fail java-implicit 'javaCompiler could not be resolved' -PcapgoTestConventionToolchain=99
+run_case fail kotlin-uninspectable-toolchain 'Kotlin kotlinJavaToolchain could not be resolved' \
+  -PcapgoTestKotlinToolchain=unavailable -PcapgoTestProvidedJvm=implicit
+
 echo 'check-java-21 init script tests passed'

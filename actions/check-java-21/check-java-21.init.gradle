@@ -167,9 +167,7 @@ gradle.rootProject { rootProj ->
                                 }
                             }
                         } catch (Exception e) {
-                            if (!compilerSelection.inspectionOk || compilerSelection.explicit) {
-                                errors << "${task.path}: javaCompiler could not be resolved (${e.class.simpleName}: ${e.message})"
-                            }
+                            errors << "${task.path}: javaCompiler could not be resolved (${e.class.simpleName}: ${e.message})"
                         }
                     }
                 }
@@ -218,9 +216,7 @@ gradle.rootProject { rootProj ->
                                     }
                                 }
                             } catch (Exception e) {
-                                if (!ktSelection.inspectionOk || ktSelection.explicit) {
-                                    errors << "${task.path}: Kotlin kotlinJavaToolchain could not be resolved (${e.class.simpleName}: ${e.message})"
-                                }
+                                errors << "${task.path}: Kotlin kotlinJavaToolchain could not be resolved (${e.class.simpleName}: ${e.message})"
                             }
                         }
                     }

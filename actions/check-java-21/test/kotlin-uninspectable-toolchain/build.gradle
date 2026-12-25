@@ -1,9 +1,9 @@
-// Stand-in for a Kotlin Gradle plugin whose provided JVM selection cannot be inspected.
+// Stand-in for Kotlin Gradle plugin toolchain states that the real plugin does not expose directly.
 class ToolchainWithoutAccessor {
     Provider<JavaVersion> javaVersion
 }
 
-class ToolchainWithFinalizedJvm {
+class ToolchainWithProvidedJvm {
     Provider<JavaVersion> javaVersion
     Property<String> providedJvm
 }
@@ -20,13 +20,20 @@ class KotlinCompile extends DefaultTask {
     Object kotlinJavaToolchain
 }
 
-def toolchainVersion = provider { JavaVersion.toVersion(findProperty('capgoTestKotlinToolchain')) }
+def toolchainVersion = provider {
+    if (findProperty('capgoTestKotlinToolchain') == 'unavailable') {
+        throw new GradleException('No matching toolchain')
+    }
+    JavaVersion.toVersion(findProperty('capgoTestKotlinToolchain'))
+}
 def fakeToolchain
 if (findProperty('capgoTestProvidedJvm') == 'finalized') {
     def providedJvm = objects.property(String)
     providedJvm.set('explicit')
     providedJvm.finalizeValue()
-    fakeToolchain = new ToolchainWithFinalizedJvm(javaVersion: toolchainVersion, providedJvm: providedJvm)
+    fakeToolchain = new ToolchainWithProvidedJvm(javaVersion: toolchainVersion, providedJvm: providedJvm)
+} else if (findProperty('capgoTestProvidedJvm') == 'implicit') {
+    fakeToolchain = new ToolchainWithProvidedJvm(javaVersion: toolchainVersion, providedJvm: objects.property(String))
 } else {
     fakeToolchain = new ToolchainWithoutAccessor(javaVersion: toolchainVersion)
 }

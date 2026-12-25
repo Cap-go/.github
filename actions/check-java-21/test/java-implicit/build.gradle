@@ -7,6 +7,15 @@ java {
     targetCompatibility = JavaVersion.VERSION_21
 }
 
+// A convention selects a compiler without counting as an explicit assignment.
+if (findProperty('capgoTestConventionToolchain')) {
+    tasks.withType(JavaCompile).configureEach {
+        javaCompiler.convention(javaToolchains.compilerFor {
+            languageVersion = JavaLanguageVersion.of(findProperty('capgoTestConventionToolchain') as int)
+        })
+    }
+}
+
 // The Android Gradle Plugin reads javaCompiler during configuration, which finalizes it before the check runs.
 if (findProperty('capgoTestReadCompiler') == 'true') {
     afterEvaluate {
