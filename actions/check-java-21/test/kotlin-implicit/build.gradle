@@ -1,0 +1,26 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm' version '2.1.20'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+    }
+}
+
+// Reading the toolchain during configuration finalizes it before the check runs.
+def readToolchain = {
+    tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+        kotlinJavaToolchain.javaVersion.get()
+    }
+}
+if (findProperty('capgoTestReadToolchain') == 'configuration') {
+    readToolchain()
+} else if (findProperty('capgoTestReadToolchain') == 'afterEvaluate') {
+    afterEvaluate { readToolchain() }
+}

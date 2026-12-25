@@ -16,6 +16,54 @@ permissions:
   contents: read
 
 jobs:
+  test-init-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          # The last version is the default JDK; 24 is only used through JAVA_HOME_24_X64.
+          java-version: |
+            24
+            21
+      - name: Prepare shared Gradle user home
+        shell: bash
+        run: echo "GRADLE_USER_HOME=${RUNNER_TEMP}/check-java-21-gradle" >> "$GITHUB_ENV"
+      - name: Resolve Gradle cache key for test fixtures
+        id: capgo-test-gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          TEST_ROOT="$GITHUB_WORKSPACE/actions/check-java-21/test"
+          mkdir -p "$GRADLE_USER_HOME"
+          hash_input="$(mktemp)"
+          find "$TEST_ROOT" \( -name 'build.gradle' -o -name 'settings.gradle' -o -name 'gradle-wrapper.properties' \) -type f -print \
+            | LC_ALL=C sort -u > "$hash_input"
+          hash_cmd=(sha256sum)
+          if ! command -v sha256sum >/dev/null 2>&1; then
+            hash_cmd=(shasum -a 256)
+          fi
+          content_hash="$(while IFS= read -r file; do "${hash_cmd[@]}" "$file"; done < "$hash_input" | "${hash_cmd[@]}" | awk '{print $1}')"
+          echo "cache_key=${RUNNER_OS}-check-java-21-test-${content_hash}" >> "$GITHUB_OUTPUT"
+          rm -f "$hash_input"
+      - name: Cache Gradle test dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ runner.temp }}/check-java-21-gradle/caches/modules-2
+            ${{ runner.temp }}/check-java-21-gradle/wrapper
+          key: ${{ steps.capgo-test-gradle.outputs.cache_key }}
+          restore-keys: |
+            ${{ runner.os }}-check-java-21-test-
+      - name: Prime Gradle caches for Kotlin fixtures
+        working-directory: actions/check-java-21/test
+        run: ./gradlew -p kotlin-kapt-stubs-non21 --no-daemon -q help
+      - name: Run check-java-21 init script tests
+        run: ./actions/check-java-21/test/run-tests.sh
+
   test-retry-backoff:
     runs-on: ubuntu-latest
     steps:

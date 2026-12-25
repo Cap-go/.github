@@ -1,0 +1,44 @@
+// Stand-in for Kotlin Gradle plugin toolchain states that the real plugin does not expose directly.
+class ToolchainWithoutAccessor {
+    Provider<JavaVersion> javaVersion
+}
+
+class ToolchainWithProvidedJvm {
+    Provider<JavaVersion> javaVersion
+    Property<String> providedJvm
+}
+
+class FakeCompilerOptions {
+    Provider<Map> jvmTarget
+}
+
+class KotlinCompile extends DefaultTask {
+    @Internal
+    FakeCompilerOptions compilerOptions
+
+    @Internal
+    Object kotlinJavaToolchain
+}
+
+def toolchainVersion = provider {
+    if (findProperty('capgoTestKotlinToolchain') == 'unavailable') {
+        throw new GradleException('No matching toolchain')
+    }
+    JavaVersion.toVersion(findProperty('capgoTestKotlinToolchain'))
+}
+def fakeToolchain
+if (findProperty('capgoTestProvidedJvm') == 'finalized') {
+    def providedJvm = objects.property(String)
+    providedJvm.set('explicit')
+    providedJvm.finalizeValue()
+    fakeToolchain = new ToolchainWithProvidedJvm(javaVersion: toolchainVersion, providedJvm: providedJvm)
+} else if (findProperty('capgoTestProvidedJvm') == 'implicit') {
+    fakeToolchain = new ToolchainWithProvidedJvm(javaVersion: toolchainVersion, providedJvm: objects.property(String))
+} else {
+    fakeToolchain = new ToolchainWithoutAccessor(javaVersion: toolchainVersion)
+}
+
+tasks.register('compileKotlin', KotlinCompile) {
+    compilerOptions = new FakeCompilerOptions(jvmTarget: provider { [target: '21'] })
+    kotlinJavaToolchain = fakeToolchain
+}

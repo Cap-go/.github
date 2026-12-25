@@ -1,0 +1,31 @@
+plugins {
+    id 'java'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+tasks.withType(JavaCompile).configureEach {
+    def compiler = javaToolchains.compilerFor {
+        def requested = findProperty('capgoTestJavaToolchain') ?: '17'
+        if (requested != 'unspecified') {
+            languageVersion = JavaLanguageVersion.of(requested as int)
+        }
+    }
+    if (findProperty('capgoTestConcreteCompiler') == 'true') {
+        javaCompiler.set(compiler.get())
+    } else {
+        javaCompiler = compiler
+    }
+}
+
+// The Android Gradle Plugin reads javaCompiler during configuration, which finalizes it before the check runs.
+if (findProperty('capgoTestReadCompiler') == 'true') {
+    afterEvaluate {
+        tasks.withType(JavaCompile).configureEach {
+            javaCompiler.get()
+        }
+    }
+}

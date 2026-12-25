@@ -1,0 +1,21 @@
+// Test-only init: synthetic Android compileOptions for capgoCheckJava21 fixtures.
+if (gradle.parent != null) {
+    return
+}
+
+gradle.beforeProject { proj ->
+    if (!proj.file('capgo-test-fixture.marker').exists()) {
+        return
+    }
+    if (proj.extensions.findByName('android') != null) {
+        return
+    }
+    proj.extensions.create('android', CapgoTestAndroidExtension)
+}
+
+class CapgoTestAndroidExtension {
+    final Map compileOptions = [
+        sourceCompatibility: JavaVersion.VERSION_21,
+        targetCompatibility: JavaVersion.VERSION_21
+    ]
+}
