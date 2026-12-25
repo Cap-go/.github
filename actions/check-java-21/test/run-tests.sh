@@ -81,4 +81,12 @@ run_case fail java-implicit 'javaCompiler could not be resolved' -PcapgoTestConv
 run_case fail kotlin-uninspectable-toolchain 'Kotlin kotlinJavaToolchain could not be resolved' \
   -PcapgoTestKotlinToolchain=unavailable -PcapgoTestProvidedJvm=implicit
 
+# Reading the Kotlin toolchain during configuration must not change how it is classified.
+JAVA_HOME="$JAVA_24_HOME" run_case pass kotlin-implicit ''
+JAVA_HOME="$JAVA_24_HOME" run_case pass kotlin-implicit '' -PcapgoTestReadToolchain=configuration
+JAVA_HOME="$JAVA_24_HOME" run_case fail kotlin-explicit-non21 'kotlinJavaToolchain javaVersion is 24 (expected 21)' \
+  -PcapgoTestKotlinToolchain=24 -PcapgoTestReadToolchain=configuration "$JAVA_24_INSTALLATIONS"
+JAVA_HOME="$JAVA_24_HOME" run_case fail kotlin-explicit-non21 'kotlinJavaToolchain javaVersion is 24 (expected 21)' \
+  -PcapgoTestKotlinToolchain=unspecified -PcapgoTestReadToolchain=afterEvaluate "$JAVA_24_INSTALLATIONS"
+
 echo 'check-java-21 init script tests passed'

@@ -18,13 +18,38 @@ def classifyExplicitValue = { prop ->
     }
 }
 
+def kotlinProvidedJvmProperty = { kotlinJavaToolchain ->
+    if (kotlinJavaToolchain == null) {
+        return null
+    }
+    def method = kotlinJavaToolchain.class.methods.find { it.parameterCount == 0 && it.name == 'getProvidedJvm$kotlin_gradle_plugin_common' }
+    if (method == null) {
+        method = kotlinJavaToolchain.class.methods.find { it.parameterCount == 0 && it.name.contains('ProvidedJvm') }
+    }
+    return method?.invoke(kotlinJavaToolchain)
+}
+
+def classifyKotlinToolchain = { kotlinJavaToolchain ->
+    try {
+        return classifyExplicitValue(kotlinProvidedJvmProperty(kotlinJavaToolchain))
+    } catch (Exception ignored) {
+        return [explicit: null, inspectionOk: false]
+    }
+}
+
 // The Android Gradle Plugin reads javaCompiler while its tasks are configured. Registering this action first records
 // the selection before that read; Gradle itself rejects assignments made after it.
 def configuredCompilerSelections = [:]
+def configuredKotlinSelections = [:]
 gradle.beforeProject { proj ->
     proj.afterEvaluate {
         proj.tasks.withType(JavaCompile).configureEach { task ->
             configuredCompilerSelections[task.path] = classifyExplicitValue(task.javaCompiler)
+        }
+        proj.tasks.configureEach { task ->
+            if (task.hasProperty("kotlinJavaToolchain")) {
+                configuredKotlinSelections[task.path] = classifyKotlinToolchain(task.kotlinJavaToolchain)
+            }
         }
     }
 }
@@ -35,6 +60,31 @@ def classifyResolvedCompiler = { metadata, selection ->
         return [explicit: !metadata.isFallbackToolchain(), inspectionOk: true]
     }
     return selection
+}
+
+// Reading kotlinJavaToolchain.javaVersion during configuration finalizes the provided JVM, which only exposes a Jvm.
+// Gradle keeps the resolved toolchain as a side effect of that value; if it is missing, the selection stays unknown.
+def classifyFinalizedKotlinToolchain = { kotlinJavaToolchain, configured ->
+    if (configured?.explicit) {
+        return configured
+    }
+    def readField = { target, name ->
+        for (def type = target.class; type != null; type = type.superclass) {
+            def field = type.declaredFields.find { it.name == name }
+            if (field != null) {
+                field.accessible = true
+                return field.get(target)
+            }
+        }
+        return null
+    }
+    try {
+        def value = readField(kotlinProvidedJvmProperty(kotlinJavaToolchain), 'value')
+        def toolchain = readField(readField(value, 'sideEffect'), 'value')
+        return [explicit: !toolchain.isFallbackToolchain(), inspectionOk: true]
+    } catch (Exception ignored) {
+        return [explicit: null, inspectionOk: false]
+    }
 }
 
 gradle.rootProject { rootProj ->
@@ -58,25 +108,6 @@ gradle.rootProject { rootProj ->
                     return JavaVersion.toVersion(value) == JavaVersion.VERSION_21
                 } catch (Exception ignored) {
                     return false
-                }
-            }
-
-            def kotlinProvidedJvmProperty = { kotlinJavaToolchain ->
-                if (kotlinJavaToolchain == null) {
-                    return null
-                }
-                def method = kotlinJavaToolchain.class.methods.find { it.parameterCount == 0 && it.name == 'getProvidedJvm$kotlin_gradle_plugin_common' }
-                if (method == null) {
-                    method = kotlinJavaToolchain.class.methods.find { it.parameterCount == 0 && it.name.contains('ProvidedJvm') }
-                }
-                return method?.invoke(kotlinJavaToolchain)
-            }
-
-            def classifyKotlinToolchain = { kotlinJavaToolchain ->
-                try {
-                    return classifyExplicitValue(kotlinProvidedJvmProperty(kotlinJavaToolchain))
-                } catch (Exception ignored) {
-                    return [explicit: null, inspectionOk: false]
                 }
             }
 
@@ -205,6 +236,9 @@ gradle.rootProject { rootProj ->
                     }
                     if (task.hasProperty("kotlinJavaToolchain") && task.kotlinJavaToolchain != null) {
                         def ktSelection = classifyKotlinToolchain(task.kotlinJavaToolchain)
+                        if (!ktSelection.inspectionOk) {
+                            ktSelection = classifyFinalizedKotlinToolchain(task.kotlinJavaToolchain, configuredKotlinSelections[task.path])
+                        }
                         if (task.kotlinJavaToolchain.hasProperty("javaVersion")) {
                             try {
                                 if (task.kotlinJavaToolchain.javaVersion?.present) {
