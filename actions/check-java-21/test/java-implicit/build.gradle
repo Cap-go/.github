@@ -9,7 +9,9 @@ java {
 
 // The Android Gradle Plugin reads javaCompiler during configuration, which finalizes it before the check runs.
 if (findProperty('capgoTestReadCompiler') == 'true') {
-    tasks.withType(JavaCompile).configureEach {
-        javaCompiler.get()
+    afterEvaluate {
+        tasks.withType(JavaCompile).configureEach {
+            javaCompiler.get()
+        }
     }
 }

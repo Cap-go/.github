@@ -9,7 +9,10 @@ java {
 
 tasks.withType(JavaCompile).configureEach {
     def compiler = javaToolchains.compilerFor {
-        languageVersion = JavaLanguageVersion.of((findProperty('capgoTestJavaToolchain') ?: '17') as int)
+        def requested = findProperty('capgoTestJavaToolchain') ?: '17'
+        if (requested != 'unspecified') {
+            languageVersion = JavaLanguageVersion.of(requested as int)
+        }
     }
     if (findProperty('capgoTestConcreteCompiler') == 'true') {
         javaCompiler.set(compiler.get())
@@ -20,7 +23,9 @@ tasks.withType(JavaCompile).configureEach {
 
 // The Android Gradle Plugin reads javaCompiler during configuration, which finalizes it before the check runs.
 if (findProperty('capgoTestReadCompiler') == 'true') {
-    tasks.withType(JavaCompile).configureEach {
-        javaCompiler.get()
+    afterEvaluate {
+        tasks.withType(JavaCompile).configureEach {
+            javaCompiler.get()
+        }
     }
 }

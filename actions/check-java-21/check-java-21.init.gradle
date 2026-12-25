@@ -6,6 +6,37 @@ if (gradle.parent != null) {
     return
 }
 
+// Must run before the property is read: resolving it finalizes the property and hides the explicit value.
+def classifyExplicitValue = { prop ->
+    if (prop == null || !prop.metaClass.respondsTo(prop, 'getExplicitValue')) {
+        return [explicit: null, inspectionOk: false]
+    }
+    try {
+        return [explicit: prop.getExplicitValue() != null, inspectionOk: true]
+    } catch (Exception ignored) {
+        return [explicit: null, inspectionOk: false]
+    }
+}
+
+// The Android Gradle Plugin reads javaCompiler while its tasks are configured. Registering this action first records
+// the selection before that read; Gradle itself rejects assignments made after it.
+def configuredCompilerSelections = [:]
+gradle.beforeProject { proj ->
+    proj.afterEvaluate {
+        proj.tasks.withType(JavaCompile).configureEach { task ->
+            configuredCompilerSelections[task.path] = classifyExplicitValue(task.javaCompiler)
+        }
+    }
+}
+
+// An explicit compilerFor {} without a version is also a fallback toolchain, so an explicit selection wins over it.
+def classifyResolvedCompiler = { metadata, selection ->
+    if (!selection.explicit && metadata.metaClass.respondsTo(metadata, 'isFallbackToolchain')) {
+        return [explicit: !metadata.isFallbackToolchain(), inspectionOk: true]
+    }
+    return selection
+}
+
 gradle.rootProject { rootProj ->
     if (rootProj.projectDir.name == 'buildSrc') {
         return
@@ -28,27 +59,6 @@ gradle.rootProject { rootProj ->
                 } catch (Exception ignored) {
                     return false
                 }
-            }
-
-            // Must run before the property is read: resolving it finalizes the property and hides the explicit value.
-            def classifyExplicitValue = { prop ->
-                if (prop == null || !prop.metaClass.respondsTo(prop, 'getExplicitValue')) {
-                    return [explicit: null, inspectionOk: false]
-                }
-                try {
-                    return [explicit: prop.getExplicitValue() != null, inspectionOk: true]
-                } catch (Exception ignored) {
-                    return [explicit: null, inspectionOk: false]
-                }
-            }
-
-            // Gradle marks the runner JDK as a fallback toolchain only when no toolchain was requested. Unlike the
-            // property state, this survives the Android Gradle Plugin reading javaCompiler during configuration.
-            def classifyResolvedCompiler = { metadata, selection ->
-                if (metadata.metaClass.respondsTo(metadata, 'isFallbackToolchain')) {
-                    return [explicit: !metadata.isFallbackToolchain(), inspectionOk: true]
-                }
-                return selection
             }
 
             def kotlinProvidedJvmProperty = { kotlinJavaToolchain ->
@@ -140,6 +150,9 @@ gradle.rootProject { rootProj ->
                     }
                     if (task.javaCompiler != null) {
                         def compilerSelection = classifyExplicitValue(task.javaCompiler)
+                        if (!compilerSelection.inspectionOk) {
+                            compilerSelection = configuredCompilerSelections[task.path] ?: compilerSelection
+                        }
                         try {
                             if (task.javaCompiler.present) {
                                 def compilerMetadata = task.javaCompiler.get().metadata

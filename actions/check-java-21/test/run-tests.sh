@@ -71,5 +71,9 @@ JAVA_HOME="$JAVA_24_HOME" run_case fail java-explicit-non21 'javaCompiler langua
   -PcapgoTestJavaToolchain=24 "$JAVA_24_INSTALLATIONS"
 JAVA_HOME="$JAVA_24_HOME" run_case fail java-explicit-non21 'javaCompiler languageVersion is 24' \
   -PcapgoTestJavaToolchain=24 -PcapgoTestReadCompiler=true "$JAVA_24_INSTALLATIONS"
+JAVA_HOME="$JAVA_24_HOME" run_case fail java-explicit-non21 'javaCompiler languageVersion is 24' \
+  -PcapgoTestJavaToolchain=unspecified -PcapgoTestConcreteCompiler=true
+JAVA_HOME="$JAVA_24_HOME" run_case fail java-explicit-non21 'javaCompiler languageVersion is 24' \
+  -PcapgoTestJavaToolchain=unspecified -PcapgoTestConcreteCompiler=true -PcapgoTestReadCompiler=true
 
 echo 'check-java-21 init script tests passed'
