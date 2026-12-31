@@ -6,4 +6,4 @@ Welcome! This repository contains community health files for the @Cap-go organiz
 
 ## Renovate
 
-This repository also hosts the shared Renovate presets. Automerge is off by default and opt-in through `github>Cap-go/.github:automerge-with-required-ci` only for repos whose default branch requires status checks. Repos without CI or without required status checks must not opt in, and a repo's own packageRules can still override the presets. See [RENOVATE.md](RENOVATE.md).
+This repository also hosts the shared Renovate presets. The base preset automerges only patch, minor and lockFileMaintenance updates once every reported check is green, and never majors or other update types. Repos where only third-party checks report can turn automerge off with `github>Cap-go/.github:disable-automerge`, and a repo's own packageRules can still override the presets. See [RENOVATE.md](RENOVATE.md).

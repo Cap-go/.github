@@ -18,7 +18,7 @@ jobs:
           node-version: 24
       - name: Validate Renovate presets
         run: |
-          for file in renovate-config.json automerge-with-required-ci.json; do
+          for file in renovate-config.json disable-automerge.json; do
             echo "Validating $file"
             npx --yes --package renovate renovate-config-validator --no-global "$file"
           done

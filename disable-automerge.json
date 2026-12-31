@@ -1,0 +1,16 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Disable all automerge for a Cap-go repo that has no real CI, for example when only third-party checks such as Socket or CodeRabbit report on Renovate branches. Use after the base preset: extends github>Cap-go/.github:renovate-config then github>Cap-go/.github:disable-automerge",
+  "packageRules": [
+    {
+      "description": "Disable automerge for every update type.",
+      "matchJsonata": [
+        "true"
+      ],
+      "automerge": false,
+      "ignoreTests": false,
+      "platformAutomerge": false,
+      "internalChecksAsSuccess": false
+    }
+  ]
+}

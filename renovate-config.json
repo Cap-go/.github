@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Shared Renovate preset for Cap-go Capacitor and Cordova plugins. Use with extends github>Cap-go/.github:renovate-config. Automerge is off by default; repos whose default branch requires status checks can add github>Cap-go/.github:automerge-with-required-ci after it.",
+  "description": "Shared Renovate preset for Cap-go Capacitor and Cordova plugins. Use with extends github>Cap-go/.github:renovate-config. Automerges patch, minor and lockFileMaintenance only after every reported check is green; never automerges majors or other update types.",
   "extends": [
     "config:base",
     "schedule:earlyMondays"
@@ -10,15 +10,17 @@
   "internalChecksFilter": "strict",
   "automerge": false,
   "ignoreTests": false,
+  "internalChecksAsSuccess": false,
   "platformAutomerge": false,
   "automergeType": "pr",
   "automergeStrategy": "squash",
   "lockFileMaintenance": {
     "enabled": true,
-    "automerge": false,
+    "automerge": true,
     "automergeType": "branch",
     "platformAutomerge": false,
-    "ignoreTests": false
+    "ignoreTests": false,
+    "internalChecksAsSuccess": false
   },
   "packageRules": [
     {
@@ -132,23 +134,43 @@
       "description": "TypeScript 7 not supported yet"
     },
     {
-      "description": "Automerge is opt-in. Disable it for every update type here so a repo level automerge or ignoreTests setting cannot automerge without required CI. Repos with required status checks extend github>Cap-go/.github:automerge-with-required-ci after this preset.",
-      "matchUpdateTypes": [
-        "major",
-        "minor",
-        "patch",
-        "pin",
-        "pinDigest",
-        "digest",
-        "lockFileMaintenance",
-        "lockfileUpdate",
-        "rollback",
-        "bump",
-        "replacement"
+      "description": "Automerge guard, step 1 of 3: fail closed. Disable automerge for every update, including update types Renovate may add later, and force Renovate to wait for real checks. Consumer top level and nested update type settings cannot undo this because packageRules are applied after them.",
+      "matchJsonata": [
+        "true"
       ],
       "automerge": false,
       "ignoreTests": false,
-      "platformAutomerge": false
+      "platformAutomerge": false,
+      "internalChecksAsSuccess": false
+    },
+    {
+      "description": "Automerge guard, step 2 of 3: allow automerge for patch, minor and lockFileMaintenance only. Renovate merges only when every reported status check and check run on the branch is green; with no reported checks the branch stays pending and is never merged.",
+      "matchUpdateTypes": [
+        "patch",
+        "minor",
+        "lockFileMaintenance"
+      ],
+      "automerge": true,
+      "ignoreTests": false,
+      "platformAutomerge": false,
+      "internalChecksAsSuccess": false
+    },
+    {
+      "description": "Automerge guard, step 3 of 3: never automerge majors or any other update type, including bump updates that are also tagged minor or patch.",
+      "matchUpdateTypes": [
+        "major",
+        "pin",
+        "pinDigest",
+        "digest",
+        "replacement",
+        "rollback",
+        "bump",
+        "lockfileUpdate"
+      ],
+      "automerge": false,
+      "ignoreTests": false,
+      "platformAutomerge": false,
+      "internalChecksAsSuccess": false
     }
   ]
 }

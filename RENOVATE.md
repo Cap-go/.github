@@ -10,42 +10,58 @@ Use the shared preset in a repo's `renovate.json`:
 }
 ```
 
-The shared presets do not automerge on their own. Every update type (major, minor, patch, lockFileMaintenance, pin, digest, replacement, rollback, bump and the rest) gets `automerge: false`, `ignoreTests: false` and `platformAutomerge: false` from the base preset's last package rule. That rule overrides a repo's top level and nested settings such as `automerge`, `major.automerge`, `lockFileMaintenance.automerge` or `ignoreTests`.
+### Automerge policy
 
-### Caveat: consumer packageRules win
+The base preset automerges only:
 
-A consuming repo's own `packageRules` are applied after the shared presets, so they can override them. A consumer rule with `automerge: true` and no `matchUpdateTypes` automerges every update type, majors included. If a repo adds its own automerge rule:
+- patch updates, as PRs
+- minor updates, as PRs
+- lockFileMaintenance, as a branch
 
-- restrict it with `"matchUpdateTypes": ["patch", "minor"]`
-- never set `ignoreTests` or `platformAutomerge` to `true`
-- only add it when the default branch requires status checks, as described below
+It never automerges major, pin, pinDigest, digest, replacement, rollback, bump or lockfileUpdate updates, or any update type Renovate adds later. A group that mixes an allowed update with a disallowed one (for example minor plus major) does not automerge, because Renovate only automerges a group when every update in it allows automerge.
 
-## Opt-in automerge for repos with required CI
+The policy is three package rules at the end of the preset:
 
-Renovate cannot read branch protection. With `platformAutomerge: false` it waits until every status check and check run on the branch is green, but it treats any reported check as enough, required or not, so it cannot tell whether a repo really has required CI. Automerge is therefore opt-in.
+1. a catch-all rule (`matchJsonata: ["true"]`) that sets `automerge: false` for every update, so unknown update types fail closed
+2. a rule that sets `automerge: true` for `patch`, `minor` and `lockFileMaintenance`
+3. a rule that sets `automerge: false` again for `major`, `pin`, `pinDigest`, `digest`, `replacement`, `rollback`, `bump` and `lockfileUpdate`
 
-Only opt in after the repo's default branch requires status checks to pass, through branch protection or a ruleset. A repo with no CI, or with CI that is not configured as required status checks, must not opt in. Then add the second preset after the base one:
+Every rule also sets `ignoreTests: false`, `platformAutomerge: false` and `internalChecksAsSuccess: false`. Package rules are applied after top level settings and after nested update type blocks such as `major` or `lockFileMaintenance`, so a consumer that sets `automerge`, `ignoreTests`, `platformAutomerge` or `internalChecksAsSuccess` to `true` in those places does not change this policy.
+
+### When Renovate merges
+
+With `ignoreTests: false` and `platformAutomerge: false`, Renovate merges by itself on a later run, and only when the branch status is green. Renovate cannot read branch protection or rulesets, so it does not know which checks are required. It looks at every commit status and check run reported on the branch:
+
+- any failing check: red, no merge
+- any check still pending or in progress: yellow, no merge
+- no checks reported at all: yellow, no merge
+- only Renovate's own `renovate/*` statuses (such as `renovate/stability-days`): yellow, no merge, because `internalChecksAsSuccess` is `false`
+- every reported check passed: green, merge
+
+## Repos without CI
+
+A repo with no workflows (for example captern) reports no checks on Renovate branches, so Renovate never sees a green status and never automerges there. Its Renovate PRs stay open for a human. With `automergeType: "branch"`, lockFileMaintenance falls back to opening a PR after `prNotPendingHours`.
+
+The remaining gap is third-party checks. A passing check from an app such as Socket or CodeRabbit makes the branch green even if the repo has no build or test CI, and Renovate will then automerge patch, minor and lockFileMaintenance updates. Renovate has no option to require a specific check name or a minimum number of checks. A repo in that situation must turn automerge off by adding the `disable-automerge` preset after the base one:
 
 ```json
 {
   "extends": [
     "github>Cap-go/.github:renovate-config",
-    "github>Cap-go/.github:automerge-with-required-ci"
+    "github>Cap-go/.github:disable-automerge"
   ]
 }
 ```
 
-With the opt-in preset:
+The safest setup for any repo is real CI on pull requests, ideally made a required status check through branch protection or a ruleset, so that GitHub also refuses a merge that skipped it.
 
-- patch and minor updates automerge as PRs once all checks pass
-- lockFileMaintenance automerges as a branch once all checks pass
-- major updates and every other update type never automerge
-- `ignoreTests` stays `false` and `platformAutomerge` stays `false`, so Renovate itself waits for green checks
-- a group that mixes a major with other updates does not automerge
+## Caveat: consumer packageRules win
 
-The order matters: the opt-in preset must come after the base preset.
+A consuming repo's own `packageRules` are applied after the shared presets, so they can override them. A consumer rule with `automerge: true` and no `matchUpdateTypes` automerges every update type, majors included. If a repo adds its own automerge rule:
 
-The same caveat applies with the opt-in preset: the consuming repo's own `packageRules` still run after it and can enable automerge for majors or set `ignoreTests` or `platformAutomerge` to `true`. Opting in is only safe while the repo's own rules follow the restrictions above.
+- restrict it with `"matchUpdateTypes": ["patch", "minor"]`
+- never set `ignoreTests`, `platformAutomerge` or `internalChecksAsSuccess` to `true`
+- only add it when the repo has real CI that reports checks on Renovate branches
 
 ## Validation
 
