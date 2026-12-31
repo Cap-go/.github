@@ -1,0 +1,28 @@
+name: renovate-config
+
+on:
+  pull_request:
+    paths:
+      - 'renovate-config.json'
+      - 'automerge-with-required-ci.json'
+      - '.github/workflows/renovate-config.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Validate Renovate presets
+        run: |
+          for file in renovate-config.json automerge-with-required-ci.json; do
+            echo "Validating $file"
+            npx --yes --package renovate renovate-config-validator "$file"
+          done

@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Shared Renovate preset for Cap-go Capacitor and Cordova plugins. Use with extends github>Cap-go/.github:renovate-config",
+  "description": "Shared Renovate preset for Cap-go Capacitor and Cordova plugins. Use with extends github>Cap-go/.github:renovate-config. Automerge is off by default; repos whose default branch requires status checks can add github>Cap-go/.github:automerge-with-required-ci after it.",
   "extends": [
     "config:base",
     "schedule:earlyMondays"
@@ -8,15 +8,17 @@
   "dependencyDashboard": false,
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
-  "automerge": true,
+  "automerge": false,
+  "ignoreTests": false,
   "platformAutomerge": false,
   "automergeType": "pr",
   "automergeStrategy": "squash",
   "lockFileMaintenance": {
     "enabled": true,
-    "automerge": true,
+    "automerge": false,
     "automergeType": "branch",
-    "platformAutomerge": false
+    "platformAutomerge": false,
+    "ignoreTests": false
   },
   "packageRules": [
     {
@@ -128,6 +130,25 @@
       ],
       "allowedVersions": "<7",
       "description": "TypeScript 7 not supported yet"
+    },
+    {
+      "description": "Automerge is opt-in. Disable it for every update type here so a repo level automerge or ignoreTests setting cannot automerge without required CI. Repos with required status checks extend github>Cap-go/.github:automerge-with-required-ci after this preset.",
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest",
+        "lockFileMaintenance",
+        "lockfileUpdate",
+        "rollback",
+        "bump",
+        "replacement"
+      ],
+      "automerge": false,
+      "ignoreTests": false,
+      "platformAutomerge": false
     }
   ]
 }

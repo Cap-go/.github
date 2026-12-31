@@ -1,0 +1,53 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Opt-in automerge for Cap-go repos whose default branch requires status checks via branch protection or a ruleset. Use after the base preset: extends github>Cap-go/.github:renovate-config then github>Cap-go/.github:automerge-with-required-ci",
+  "ignoreTests": false,
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "lockFileMaintenance": {
+    "automerge": true,
+    "automergeType": "branch",
+    "platformAutomerge": false,
+    "ignoreTests": false
+  },
+  "packageRules": [
+    {
+      "description": "Automerge patch and minor updates once all status checks are green. Renovate waits for the checks itself because platformAutomerge is false and ignoreTests is false.",
+      "matchUpdateTypes": [
+        "patch",
+        "minor"
+      ],
+      "automerge": true,
+      "automergeType": "pr",
+      "ignoreTests": false,
+      "platformAutomerge": false
+    },
+    {
+      "description": "Automerge lock file maintenance as a branch once all status checks are green.",
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "automerge": true,
+      "automergeType": "branch",
+      "ignoreTests": false,
+      "platformAutomerge": false
+    },
+    {
+      "description": "Never automerge major updates or any other update type, even with required CI.",
+      "matchUpdateTypes": [
+        "major",
+        "pin",
+        "pinDigest",
+        "digest",
+        "lockfileUpdate",
+        "rollback",
+        "bump",
+        "replacement"
+      ],
+      "automerge": false,
+      "ignoreTests": false,
+      "platformAutomerge": false
+    }
+  ]
+}
