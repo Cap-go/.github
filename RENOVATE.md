@@ -38,11 +38,13 @@ With `ignoreTests: false` and `platformAutomerge: false`, Renovate merges by its
 - only Renovate's own `renovate/*` statuses (such as `renovate/stability-days`): yellow, no merge, because `internalChecksAsSuccess` is `false`
 - every reported check passed: green, merge
 
+Renovate counts a check run that ends as `skipped` or `neutral` as passing. A skipped CodeRabbit check or a neutral cubic check can therefore turn a branch green when no other check is pending or failing.
+
 ## Repos without CI
 
-A repo with no workflows (for example captern) reports no checks on Renovate branches, so Renovate never sees a green status and never automerges there. Its Renovate PRs stay open for a human. With `automergeType: "branch"`, lockFileMaintenance falls back to opening a PR after `prNotPendingHours`.
+When a repo's Renovate branches report no checks at all, Renovate never sees a green status and never automerges there. Its Renovate PRs stay open for a human. A repo without workflows (for example captern) is in this state only while no third-party app reports checks on its branches; apps such as Socket, CodeRabbit or cubic can still report checks on a repo that has no workflows. With `automergeType: "branch"`, lockFileMaintenance falls back to opening a PR after `prNotPendingHours`.
 
-The remaining gap is third-party checks. A passing check from an app such as Socket or CodeRabbit makes the branch green even if the repo has no build or test CI, and Renovate will then automerge patch, minor and lockFileMaintenance updates. Renovate has no option to require a specific check name or a minimum number of checks. A repo in that situation must turn automerge off by adding the `disable-automerge` preset after the base one:
+The remaining gap is third-party checks. A passing, skipped or neutral check from an app such as Socket, CodeRabbit or cubic makes the branch green even if the repo has no build or test CI, and Renovate will then automerge patch, minor and lockFileMaintenance updates. Renovate has no option to require a specific check name or a minimum number of checks. A repo in that situation must turn automerge off by adding the `disable-automerge` preset after the base one:
 
 ```json
 {
@@ -52,6 +54,8 @@ The remaining gap is third-party checks. A passing check from an app such as Soc
   ]
 }
 ```
+
+The order matters: `disable-automerge` must come after `renovate-config`. Package rules run in `extends` order, so if `disable-automerge` is listed before the base preset, the base preset's rules run last and turn automerge back on. That fails open: patch, minor and lockFileMaintenance still automerge.
 
 The safest setup for any repo is real CI on pull requests, ideally made a required status check through branch protection or a ruleset, so that GitHub also refuses a merge that skipped it.
 
